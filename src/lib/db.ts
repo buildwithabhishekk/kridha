@@ -1,13 +1,19 @@
-import dotenv from "dotenv";
-dotenv.config({ path: ".env" });
-dotenv.config({ path: ".env.local", override: true });
-dotenv.config({ path: ".env.k6", override: true });
+/**
+ * Prisma Client & PostgreSQL connection pool configured for Supabase + Vercel Serverless.
+ *
+ * Why this setup:
+ * - Production runs on ephemeral Vercel functions backed by Supabase's Transaction Pooler
+ *   (port 6543, `DATABASE_URL`). Each warm lambda caps its local pg.Pool to `max: 3` so
+ *   horizontal concurrency bursts cannot exhaust Supabase free-tier connection slots.
+ * - Local development / scripts connect directly (`DIRECT_URL ?? DATABASE_URL`) with a
+ *   larger pool and reuse the singleton across Next.js HMR reloads via `globalThis`.
+ * - Both `pgPool` and `prisma` are cached on `globalThis` in ALL environments so warm
+ *   serverless invocations reuse sockets instead of leaking pools per module evaluation.
+ */
 
 import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import pg from "pg";
-
-
 
 const globalForPrisma = globalThis as unknown as {
   prisma?: PrismaClient;
@@ -15,51 +21,56 @@ const globalForPrisma = globalThis as unknown as {
 };
 
 const isProd = process.env.NODE_ENV === "production";
+const connectionString = isProd
+  ? process.env.DATABASE_URL!
+  : (process.env.DIRECT_URL ?? process.env.DATABASE_URL!);
 
-// ── Connection pool — created once, shared across all requests ─────────────
-const pool =
+const isLocalHost =
+  !connectionString ||
+  connectionString.includes("localhost") ||
+  connectionString.includes("127.0.0.1");
+
+/**
+ * Supabase pooler requires TLS in production.
+ * Set `DB_SSL_REJECT_UNAUTHORIZED=false` ONLY if your runtime lacks the Supabase root CA
+ * (defaults to `true` in production for full certificate verification).
+ */
+const sslConfig: pg.PoolConfig["ssl"] = isLocalHost
+  ? false
+  : {
+      rejectUnauthorized: process.env.DB_SSL_REJECT_UNAUTHORIZED !== "false",
+    };
+
+export const pgPool =
   globalForPrisma.pgPool ??
   new pg.Pool({
-    connectionString: isProd
-      ? process.env.DATABASE_URL!
-      : (process.env.DIRECT_URL ?? process.env.DATABASE_URL!),
-
-    // ── Pool sizing ────────────────────────────────────────────────────────
-    // Docker local:    no connection limit → set high
-    // Supabase free:   max 60 direct / 200 pooled → use 15 to leave headroom
-    max: isProd ? 15 : 50,
-
-    // Kill idle connections after 30s to avoid holding Supabase slots
-    idleTimeoutMillis: 30_000,
-
-    // Fail fast if pool is exhausted — don't queue forever
+    connectionString,
+    // Keep per-lambda footprint tiny on Vercel + Supabase Free Tier
+    max: isProd ? 3 : 15,
+    // Release idle sockets quickly before lambda freeze / Supabase idle reaping
+    idleTimeoutMillis: isProd ? 10_000 : 30_000,
     connectionTimeoutMillis: 5_000,
-
-    // SSL required for Supabase, not needed for local Docker
-    ssl: isProd ? { rejectUnauthorized: false } : false,
+    allowExitOnIdle: isProd,
+    ssl: sslConfig,
   });
 
+globalForPrisma.pgPool = pgPool;
 
-if (!isProd) {
-  globalForPrisma.pgPool = pool;
-}
+const adapter = new PrismaPg(pgPool);
 
-// ── Adapter — pass the pool, not a connection string ─────────────────────
-const adapter = new PrismaPg(pool);
-
-// ── Prisma client singleton ────────────────────────────────────────────────
 export const prisma =
   globalForPrisma.prisma ??
   new PrismaClient({
     adapter,
-
-    log: !isProd ? ["warn", "error"] : ["error"],
+    log: isProd ? ["error"] : ["warn", "error"],
   });
 
-if (!isProd) {
-  globalForPrisma.prisma = prisma;
-}
+globalForPrisma.prisma = prisma;
 
+/**
+ * Retries transient database connection blips (e.g., cold-start socket wakeup or pooler failover)
+ * with linear backoff. Never retries business/constraint errors.
+ */
 export async function withRetry<T>(
   fn: () => Promise<T>,
   retries = 2,
@@ -72,8 +83,9 @@ export async function withRetry<T>(
       const isTransient =
         err instanceof Error &&
         (err.message.includes("Can't reach database") ||
-          err.message.includes("connection") ||
+          err.message.includes("Connection terminated") ||
           err.message.includes("ECONNREFUSED") ||
+          err.message.includes("ETIMEDOUT") ||
           err.message.includes("timeout"));
 
       if (!isTransient || attempt === retries) throw err;

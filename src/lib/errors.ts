@@ -94,6 +94,22 @@ export const ERR = {
 
   // ── Seller Profile ────────────────────────────────────────────────────
 
+  // 403 — seller account exists but is not yet VERIFIED by admin
+  SELLER_NOT_VERIFIED: new AppError(
+    "SELLER_NOT_VERIFIED",
+    "Seller account is not verified yet.",
+    403,
+  ),
+
+  // 400 — quantity violates minOrderQuantity, maxOrderQuantity, or unitIncrement
+  INVALID_QUANTITY: (meta?: unknown) =>
+    new AppError(
+      "INVALID_QUANTITY",
+      "Requested quantity does not match product ordering rules.",
+      400,
+      meta,
+    ),
+
   // 409 — store with same name + address already exists (INV-08)
   STORE_EXISTS: new AppError(
     "STORE_EXISTS",

@@ -1,5 +1,6 @@
 // src/schemas/index.ts
 import { z } from "zod";
+import { todayMidnightIST } from "@/lib/time";
 
 // ── Shared enums ──────────────────────────────────────────────────────────
 
@@ -38,6 +39,18 @@ const DayEnum = z.enum(["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]);
 // Prevents stored XSS when content is rendered server-side or in emails
 const safeString = () =>
   z.string().transform((s) => s.replace(/<[^>]*>/g, "").trim());
+
+// Safe URL query-param boolean parser: avoids z.coerce.boolean() turning "false" into true
+const queryBoolean = () =>
+  z.preprocess((val) => {
+    if (typeof val === "boolean") return val;
+    if (typeof val === "string") {
+      const normalized = val.trim().toLowerCase();
+      if (normalized === "true" || normalized === "1") return true;
+      if (normalized === "false" || normalized === "0") return false;
+    }
+    return undefined;
+  }, z.boolean().optional());
 
 const PriceTierSchema = z
   .object({
@@ -271,8 +284,8 @@ export const GetProductsSchema = z
     category: ProductCategoryEnum.optional(),
     minPrice: z.coerce.number().positive().optional(),
     maxPrice: z.coerce.number().positive().optional(),
-    isBranded: z.coerce.boolean().optional(),
-    dealActive: z.coerce.boolean().optional(),
+    isBranded: queryBoolean(),
+    dealActive: queryBoolean(),
     sellerId: z.string().trim().optional(),
     sortBy: z
       .enum(["price_asc", "price_desc", "distance"])
@@ -303,7 +316,7 @@ export const GetProductsWithActiveDealSchema = z.object({
   page: z.coerce.number().positive().optional().default(1),
   limit: z.coerce.number().positive().max(50).optional().default(20),
   radius: z.coerce.number().positive().max(50).optional().default(10),
-  isBranded: z.coerce.boolean().optional(),
+  isBranded: queryBoolean(),
   minPrice: z.coerce.number().optional(),
   maxPrice: z.coerce.number().optional(),
   q: safeString().optional(),
@@ -354,7 +367,7 @@ export const UpdateProductSchema = z
     isBranded: z.boolean().optional(),
     imageUrls: z.array(z.url()).max(5).optional(),
     blurHash: z.string().trim().optional(),
-    available: z.number().positive().optional(),
+    available: z.number().nonnegative().optional(),
     minOrderQty: z.number().positive().optional(),
     maxOrderQty: z.number().positive().optional(),
     unit: ProductUnitEnum.optional(),
@@ -436,25 +449,17 @@ export const AddToSavedProductsSchema = z.object({
 export const AddItemToCartSchema = z
   .object({
     productId: z.cuid(),
-    quantity: z.number().int().positive(),
+    // Positive float (not .int()) so fractional unitIncrement like 0.5 KG works
+    quantity: z.number().positive(),
     pickupWindowId: z.cuid(),
     pickupDate: z.coerce
       .date()
       .refine((d) => !isNaN(d.getTime()), "Invalid date"),
   })
-  .refine(
-    (data) => {
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
-      const pickup = new Date(data.pickupDate);
-      pickup.setHours(0, 0, 0, 0);
-      return pickup >= today;
-    },
-    {
-      message: "Pickup date must be in the future",
-      path: ["pickupDate"],
-    },
-  );
+  .refine((data) => data.pickupDate >= todayMidnightIST(), {
+    message: "Pickup date must be today or in the future (IST)",
+    path: ["pickupDate"],
+  });
 
 export const UpdateCartItemSchema = z.object({
   quantity: z.number().positive(),
@@ -473,7 +478,10 @@ export const CreateOrderSchema = z.object({
         pickupWindowId: z.cuid(),
         pickupDate: z.coerce
           .date()
-          .refine((d) => d > new Date(), "Pickup date must be in the future"),
+          .refine(
+            (d) => !isNaN(d.getTime()) && d >= todayMidnightIST(),
+            "Pickup date must be today or in the future (IST)",
+          ),
       }),
     )
     .min(1, "At least one item is required"),
@@ -506,6 +514,13 @@ export const GetOrdersSchema = z.object({
 export const CancelOrderSchema = z.object({
   reason: safeString().pipe(z.string().min(1).max(500)).optional(),
 });
+
+export const VerifyPaymentSchema = z.object({
+  razorpayOrderId: z.string().min(1, "razorpayOrderId is required"),
+  razorpayPaymentId: z.string().min(1, "razorpayPaymentId is required"),
+  razorpaySignature: z.string().min(1, "razorpaySignature is required"),
+});
+export type VerifyPaymentInput = z.infer<typeof VerifyPaymentSchema>;
 
 export const VerifyOtpSchema = z.object({
   otp: z
