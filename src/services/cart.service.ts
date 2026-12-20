@@ -1,6 +1,16 @@
+/**
+ * Cart management service.
+ *
+ * Invariants enforced:
+ * - One active CartSession per user (30-min sliding TTL).
+ * - Sellers cannot add their own products to cart.
+ * - Quantities are checked against `minOrderQuantity`, `maxOrderQuantity`, and `unitIncrement`.
+ * - Active deals are applied to tier pricing both on add and on quantity updates/increments.
+ */
+
 import { prisma } from "@/lib/db";
 import { ERR } from "@/lib/errors";
-import { calcUnitPrice } from "@/lib/pricing";
+import { applyDeal, calcUnitPrice, roundMoney } from "@/lib/pricing";
 import type { AddItemToCartInput, UpdateCartItemInput } from "@/schemas";
 import {
   istTimeToUTCDate,
@@ -8,7 +18,7 @@ import {
   isTodayInIST,
   istDayOfWeek,
 } from "@/lib/time";
-import { releaseExpiredHoldsForProduct } from "@/lib/expiry";
+import { cacheInvalidate } from "@/lib/redis";
 
 const CART_INCLUDE = {
   cartItems: {
@@ -28,9 +38,45 @@ const CART_INCLUDE = {
   },
 } as const;
 
+function validateQuantityBounds(
+  quantity: number,
+  product: {
+    id: string;
+    minOrderQuantity: number;
+    maxOrderQuantity: number | null;
+    unitIncrement: number;
+  },
+): void {
+  if (quantity < product.minOrderQuantity) {
+    throw ERR.INVALID_QUANTITY({
+      productId: product.id,
+      minOrderQuantity: product.minOrderQuantity,
+      requested: quantity,
+    });
+  }
+  if (
+    product.maxOrderQuantity !== null &&
+    quantity > product.maxOrderQuantity
+  ) {
+    throw ERR.INVALID_QUANTITY({
+      productId: product.id,
+      maxOrderQuantity: product.maxOrderQuantity,
+      requested: quantity,
+    });
+  }
+  if (product.unitIncrement > 0) {
+    const steps = (quantity - product.minOrderQuantity) / product.unitIncrement;
+    if (Math.abs(steps - Math.round(steps)) > 1e-6) {
+      throw ERR.INVALID_QUANTITY({
+        productId: product.id,
+        unitIncrement: product.unitIncrement,
+        requested: quantity,
+      });
+    }
+  }
+}
+
 export const cartService = {
-  // Get or create active CartSession for user
-  // One active session per user — enforced here, one-to-many in DB
   async getOrCreate(userId: string) {
     let cart = await prisma.cartSession.findFirst({
       where: { userId, expiresAt: { gt: new Date() } },
@@ -46,16 +92,25 @@ export const cartService = {
   },
 
   async addItem(userId: string, input: AddItemToCartInput) {
-    // await releaseExpiredHoldsForProduct(input.productId).catch(() => {});
-    const product = await prisma.product.findUnique({
+    const now = new Date();
+    const product = await prisma.product.findFirst({
       where: {
         id: input.productId,
         productStatus: "ACTIVE",
         deletedAt: null,
       },
-      include: { priceTiers: true },
+      include: {
+        priceTiers: true,
+        deals: {
+          where: { status: "ACTIVE", expiresAt: { gt: now } },
+          take: 1,
+        },
+      },
     });
     if (!product) throw ERR.PRODUCT_NOT_FOUND;
+
+    // Prevent sellers from ordering their own inventory
+    if (product.sellerId === userId) throw ERR.FORBIDDEN;
 
     // Validate pickup window belongs to this product's seller
     const window = await prisma.pickupWindow.findFirst({
@@ -67,7 +122,6 @@ export const cartService = {
     });
     if (!window) throw ERR.WINDOW_UNAVAILABLE;
 
-    // Validate pickup date is in future and in window's active days
     const pickupDate = new Date(input.pickupDate);
     if (pickupDate < todayMidnightIST()) throw ERR.INVALID_PICKUP_DATE;
 
@@ -75,19 +129,16 @@ export const cartService = {
       throw ERR.INVALID_PICKUP_DATE;
     }
 
+    // Same-day bookings are allowed for any window that has not closed yet
     if (isTodayInIST(pickupDate)) {
-      const windowEnd = istTimeToUTCDate(window.endTime);
-      const windowStart = istTimeToUTCDate(window.startTime);
-
-      // Window has already closed
-      if (new Date() > windowEnd) {
+      const windowEnd = istTimeToUTCDate(window.endTime, pickupDate);
+      if (now > windowEnd) {
         throw ERR.WINDOW_UNAVAILABLE;
       }
-
-      if (Date.now() < windowStart.getTime()) throw ERR.WINDOW_UNAVAILABLE;
     }
 
-    // Stock check (advisory — hard check at order creation with SELECT FOR UPDATE)
+    validateQuantityBounds(input.quantity, product);
+
     if (product.available < input.quantity) {
       throw ERR.INSUFFICIENT_STOCK({
         productId: product.id,
@@ -97,33 +148,28 @@ export const cartService = {
       });
     }
 
-    const unitPrice = calcUnitPrice(input.quantity, product.priceTiers);
+    const activeDiscount = product.deals[0]?.discountPercent ?? null;
 
-    return prisma.$transaction(async (tx) => {
+    const cartItem = await prisma.$transaction(async (tx) => {
       let cart = await tx.cartSession.findFirst({
-        where: { userId, expiresAt: { gt: new Date() } },
-        include: CART_INCLUDE,
+        where: { userId, expiresAt: { gt: now } },
+        select: { id: true },
       });
 
+      const nextExpiry = new Date(Date.now() + 30 * 60_000);
       if (!cart) {
         cart = await tx.cartSession.create({
-          data: { userId, expiresAt: new Date(Date.now() + 30 * 60_000) },
-          include: CART_INCLUDE,
+          data: { userId, expiresAt: nextExpiry },
+          select: { id: true },
         });
       } else {
         await tx.cartSession.update({
           where: { id: cart.id },
-          data: { expiresAt: new Date(Date.now() + 30 * 60_000) },
+          data: { expiresAt: nextExpiry },
         });
       }
 
-      await tx.cartSession.update({
-        where: { id: cart.id },
-        data: { expiresAt: new Date(Date.now() + 30 * 60_000) },
-      });
-
-      const lineTotal = parseFloat((unitPrice * input.quantity).toFixed(2));
-      return await tx.cartItem.upsert({
+      const existingItem = await tx.cartItem.findUnique({
         where: {
           cartSessionId_productId_pickupWindowId_pickupDate: {
             cartSessionId: cart.id,
@@ -132,32 +178,71 @@ export const cartService = {
             pickupDate,
           },
         },
-        update: {
-          quantity: { increment: input.quantity },
-          subTotal: { increment: lineTotal },
-        },
-        create: {
+      });
+
+      const totalQty = (existingItem?.quantity ?? 0) + input.quantity;
+      validateQuantityBounds(totalQty, product);
+      if (product.available < totalQty) {
+        throw ERR.INSUFFICIENT_STOCK({
+          productId: product.id,
+          productName: product.nameEn,
+          requested: totalQty,
+          available: product.available,
+        });
+      }
+
+      const baseUnitPrice = calcUnitPrice(totalQty, product.priceTiers);
+      const effectiveUnitPrice = applyDeal(baseUnitPrice, activeDiscount);
+      const subTotal = roundMoney(effectiveUnitPrice * totalQty);
+
+      if (existingItem) {
+        return tx.cartItem.update({
+          where: { id: existingItem.id },
+          data: {
+            quantity: totalQty,
+            unitPrice: effectiveUnitPrice,
+            subTotal,
+          },
+        });
+      }
+
+      return tx.cartItem.create({
+        data: {
           cartSessionId: cart.id,
           productId: input.productId,
-          quantity: input.quantity,
-          unitPrice,
-          subTotal: unitPrice * input.quantity,
+          quantity: totalQty,
+          unitPrice: effectiveUnitPrice,
+          subTotal,
           pickupWindowId: input.pickupWindowId,
           pickupDate,
         },
       });
     });
+
+    await cacheInvalidate.cart(userId);
+    return cartItem;
   },
 
   async updateItem(userId: string, itemId: string, input: UpdateCartItemInput) {
+    const now = new Date();
     const item = await prisma.cartItem.findFirst({
       where: { id: itemId, cartSession: { userId } },
       include: {
-        product: { include: { priceTiers: true } },
+        product: {
+          include: {
+            priceTiers: true,
+            deals: {
+              where: { status: "ACTIVE", expiresAt: { gt: now } },
+              take: 1,
+            },
+          },
+        },
         cartSession: true,
       },
     });
     if (!item) throw ERR.CART_ITEM_NOT_FOUND;
+
+    validateQuantityBounds(input.quantity, item.product);
 
     if (item.product.available < input.quantity) {
       throw ERR.INSUFFICIENT_STOCK({
@@ -168,29 +253,25 @@ export const cartService = {
       });
     }
 
-    const unitPrice = calcUnitPrice(input.quantity, item.product.priceTiers);
-    return prisma.cartItem.update({
-      where: { id: itemId, cartSession: { userId } },
+    const baseUnitPrice = calcUnitPrice(input.quantity, item.product.priceTiers);
+    const activeDiscount = item.product.deals[0]?.discountPercent ?? null;
+    const unitPrice = applyDeal(baseUnitPrice, activeDiscount);
+
+    const updated = await prisma.cartItem.update({
+      where: { id: itemId },
       data: {
         quantity: input.quantity,
         unitPrice,
-        subTotal: parseFloat((unitPrice * input.quantity).toFixed(2)),
+        subTotal: roundMoney(unitPrice * input.quantity),
       },
     });
+
+    await cacheInvalidate.cart(userId);
+    return updated;
   },
 
-  // eliminate TOCTOU between ownership check and delete.
-  // Previous pattern:
-  //   1. findFirst  (ownership verified)         ← concurrent delete can land here
-  //   2. deleteMany (returns { count: 0 }, no throw)  ← silent lie to caller
-  // Fix: wrap both steps in one transaction.
-  // findFirst still enforces row-level ownership (cartSession.userId).
-  // delete by PK inside the same tx leaves no gap for a concurrent removal.
-  // Prisma's delete throws P2025 if the row vanishes between steps,
-  // which handleError maps to CART_ITEM_NOT_FOUND — no silent success.
-
   async removeItem(userId: string, itemId: string) {
-    return prisma.$transaction(async (tx) => {
+    const res = await prisma.$transaction(async (tx) => {
       const item = await tx.cartItem.findFirst({
         where: { id: itemId, cartSession: { userId } },
         select: { id: true },
@@ -201,20 +282,24 @@ export const cartService = {
       await tx.cartItem.delete({ where: { id: item.id } });
       return { removed: 1 };
     });
+
+    await cacheInvalidate.cart(userId);
+    return res;
   },
 
   async clearCart(userId: string) {
     const cart = await prisma.cartSession.findFirst({
       where: { userId, expiresAt: { gt: new Date() } },
+      select: { id: true },
     });
     if (!cart) return { removed: 0 };
     const { count } = await prisma.cartItem.deleteMany({
       where: { cartSessionId: cart.id },
     });
+    await cacheInvalidate.cart(userId);
     return { removed: count };
   },
 
-  // Summarize cart for GET response — totals computed not stored
   summarize(
     items: Array<{
       quantity: number;
@@ -226,13 +311,12 @@ export const cartService = {
     const totalQty = items.reduce((sum, item) => sum + item.quantity, 0);
     const totalAmount = items.reduce((sum, item) => sum + item.subTotal, 0);
     const sellerIds = new Set(items.map((item) => item.product.sellerId));
-    const sellerCount = sellerIds.size;
 
     return {
       totalItems: items.length,
       totalQuantity: totalQty,
-      totalAmount: parseFloat(totalAmount.toFixed(2)),
-      sellerCount,
+      totalAmount: roundMoney(totalAmount),
+      sellerCount: sellerIds.size,
     };
   },
 };
