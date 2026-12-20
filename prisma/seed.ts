@@ -1,10 +1,18 @@
-// prisma/seed.ts
-// Kridha marketplace seed — 10 verified sellers, 540 products (27 templates × 2 variants × 10 sellers),
-// 1080 price tiers (2/product), ~108 active deals (20% of products),
-// 2 pickup windows per seller, 1 buyer test account, PlatformConfig singleton.
-//
-// Run:   npx prisma db seed
-// PIN for all accounts: 1234
+/**
+ * Idempotent, deterministic DEV-ONLY seed script for Kridha.
+ *
+ * Safety invariants:
+ * - Hard-aborts if `NODE_ENV === "production"` or `VERCEL_ENV === "production"`
+ *   so it can never mutate or wipe a production Supabase instance.
+ * - Never executes destructive `deleteMany()` across existing tables. Every entity
+ *   uses deterministic IDs / unique keys with `upsert` so running `npx prisma db seed`
+ *   twice produces the exact same clean demo state with zero duplicate rows.
+ *
+ * Demo credentials (PIN for all accounts: 1234):
+ * - Primary Buyer (matches integration tests): 9876540099
+ * - Concurrency Test Buyers:                   9876540010, 9876540011
+ * - Verified Sellers (5 local UP stores):      9876540001 .. 9876540005
+ */
 
 import "dotenv/config";
 import {
@@ -17,11 +25,18 @@ import {
   DealStatus,
   SellerStatus,
   KycStatus,
-  Prisma,
 } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import * as argon2 from "argon2";
-import cuid from "cuid";
+
+if (
+  process.env.NODE_ENV === "production" ||
+  process.env.VERCEL_ENV === "production"
+) {
+  throw new Error(
+    "Refusing to run prisma/seed.ts in production! Seeding is strictly for local/dev environments.",
+  );
+}
 
 const prisma = new PrismaClient({
   adapter: new PrismaPg({
@@ -29,586 +44,275 @@ const prisma = new PrismaClient({
   }),
 });
 
-process.env.NODE_ENV !== "production";
-
-// ─────────────────────────────────────────────────────────────────────────────
-// HELPERS
-// ─────────────────────────────────────────────────────────────────────────────
-
-function randomPointNearby(
-  baseLat: number,
-  baseLng: number,
-  maxKm: number,
-): { lat: number; lng: number } {
-  const angle = Math.random() * 2 * Math.PI;
-  const r = Math.sqrt(Math.random()); // uniform-in-disk — prevents centre-clustering
-  const latDeg = maxKm / 111;
-  const lngDeg = maxKm / (111 * Math.cos((baseLat * Math.PI) / 180));
-  return {
-    lat: parseFloat((baseLat + r * latDeg * Math.cos(angle)).toFixed(6)),
-    lng: parseFloat((baseLng + r * lngDeg * Math.sin(angle)).toFixed(6)),
-  };
+interface SellerSeed {
+  phone: string;
+  name: string;
+  storeName: string;
+  street: string;
+  city: string;
+  pinCode: string;
+  lat: number;
+  lng: number;
+  businessType: BusinessType;
+  panNumber: string;
+  ifscCode: string;
+  bankName: string;
+  accountNumber: string;
+  rating: number;
+  ratingCount: number;
 }
 
-function jitter(lat: number, lng: number): { lat: number; lng: number } {
-  return randomPointNearby(lat, lng, 2);
-}
-
-function rand(min: number, max: number): number {
-  return Math.random() * (max - min) + min;
-}
-function randInt(min: number, max: number): number {
-  return Math.floor(rand(min, max + 1));
-}
-function roundTo(n: number, decimals: number): number {
-  return Math.round(n * 10 ** decimals) / 10 ** decimals;
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// STATIC CONFIG
-// ─────────────────────────────────────────────────────────────────────────────
-
-const BASE_LAT = 26.713; // Gorakhpur, UP
-const BASE_LNG = 83.330;
-
-const CITIES = [
-  "Gorakhpur",
-  "Deoria",
-  "Basti",
-  "Maharajganj",
-  "Kushinagar",
-  "Sant Kabir Nagar",
-  "Pipraich",
-  "Sahjanwa",
-  "Campierganj",
-  "Gola Bazar",
-];
-
-const SELLER_DATA = [
+const SELLERS: SellerSeed[] = [
   {
+    phone: "9876540001",
     name: "Ram Kisan Sharma",
     storeName: "Sharma Grain Traders",
     street: "14 Mandi Road, Civil Lines",
+    city: "Gorakhpur",
+    pinCode: "273001",
+    lat: 26.7588,
+    lng: 83.3697,
     businessType: BusinessType.PROPRIETORSHIP,
+    panNumber: "AASPS1001F",
+    ifscCode: "SBIN0001234",
+    bankName: "State Bank of India",
+    accountNumber: "100020003001",
+    rating: 4.7,
+    ratingCount: 84,
   },
   {
+    phone: "9876540002",
     name: "Mohd Salim Khan",
     storeName: "Khan Mustard Oil Mill",
     street: "23 Mill Quarter, Near Bus Stand",
+    city: "Gorakhpur",
+    pinCode: "273002",
+    lat: 26.7421,
+    lng: 83.3542,
     businessType: BusinessType.INDIVIDUAL,
+    panNumber: "BKLTM1002F",
+    ifscCode: "PUNB0123400",
+    bankName: "Punjab National Bank",
+    accountNumber: "100020003002",
+    rating: 4.5,
+    ratingCount: 62,
   },
   {
+    phone: "9876540003",
     name: "Suresh Yadav",
     storeName: "Yadav Dairy Farm",
     street: "7 Dairy Colony, Pipraich Road",
+    city: "Pipraich",
+    pinCode: "273152",
+    lat: 26.8264,
+    lng: 83.5306,
     businessType: BusinessType.PARTNERSHIP,
+    panNumber: "CMRVY1003F",
+    ifscCode: "HDFC0000123",
+    bankName: "HDFC Bank",
+    accountNumber: "100020003003",
+    rating: 4.8,
+    ratingCount: 110,
   },
   {
+    phone: "9876540004",
     name: "Deepak Gupta",
     storeName: "Gupta Flour Mill",
     street: "45 Industrial Area, Phase 1",
+    city: "Sahjanwa",
+    pinCode: "273209",
+    lat: 26.7463,
+    lng: 83.1972,
     businessType: BusinessType.PROPRIETORSHIP,
+    panNumber: "DGJKG1004F",
+    ifscCode: "UTIB0001234",
+    bankName: "Axis Bank",
+    accountNumber: "100020003004",
+    rating: 4.4,
+    ratingCount: 45,
   },
   {
+    phone: "9876540005",
     name: "Rajan Verma",
     storeName: "Verma Spice Centre",
     street: "8 Spice Bazaar, Old Market",
+    city: "Deoria",
+    pinCode: "274001",
+    lat: 26.5024,
+    lng: 83.7791,
     businessType: BusinessType.INDIVIDUAL,
-  },
-  {
-    name: "Sanjay Mishra",
-    storeName: "Mishra Agro Store",
-    street: "31 Farmers Colony, GT Road",
-    businessType: BusinessType.PARTNERSHIP,
-  },
-  {
-    name: "Abdul Karim",
-    storeName: "Karim Wholesale Mart",
-    street: "12 Wholesale Market, Station Road",
-    businessType: BusinessType.PROPRIETORSHIP,
-  },
-  {
-    name: "Prem Narayan Singh",
-    storeName: "Singh General Traders",
-    street: "56 Kisan Nagar, Ring Road",
-    businessType: BusinessType.INDIVIDUAL,
-  },
-  {
-    name: "Ramesh Tiwari",
-    storeName: "Tiwari Grocery House",
-    street: "3 Main Market, Near Post Office",
-    businessType: BusinessType.PARTNERSHIP,
-  },
-  {
-    name: "Vinod Kumar Patel",
-    storeName: "Patel Cold Storage",
-    street: "88 Cold Storage Road, Bypass",
-    businessType: BusinessType.PVT_LTD,
+    panNumber: "EKNSV1005F",
+    ifscCode: "UBIN0123456",
+    bankName: "Union Bank",
+    accountNumber: "100020003005",
+    rating: 4.6,
+    ratingCount: 73,
   },
 ];
 
-function generatePhones(count: number): string[] {
-  const used = new Set<string>();
-  const phones: string[] = [];
-  while (phones.length < count) {
-    const first = [6, 7, 8, 9][Math.floor(Math.random() * 4)];
-    let num = `${first}`;
-    for (let i = 0; i < 9; i++) num += Math.floor(Math.random() * 10);
-    const full = `${num}`;
-    if (!used.has(full)) {
-      used.add(full);
-      phones.push(full);
-    }
-  }
-  return phones;
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// PRODUCT TEMPLATES — 27 covering ALL 10 ProductCategory enum values
-// ─────────────────────────────────────────────────────────────────────────────
-
-interface Template {
+interface ProductTemplate {
+  slug: string;
   category: ProductCategory;
-  nameEn: string;
-  nameHi: string;
-  unit: ProductUnit;
-  basePrice: number;
-  minQty: number;
-  increment: number;
-  availMin: number;
-  availMax: number;
-}
-
-const TEMPLATES: Template[] = [
-  // GRAINS (4)
-  {
-    category: "GRAINS",
-    nameEn: "Basmati Rice",
-    nameHi: "बासमती चावल",
-    unit: "KG",
-    basePrice: 78,
-    minQty: 10,
-    increment: 5,
-    availMin: 500,
-    availMax: 5000,
-  },
-  {
-    category: "GRAINS",
-    nameEn: "Non-Basmati Rice",
-    nameHi: "सामान्य चावल",
-    unit: "KG",
-    basePrice: 40,
-    minQty: 10,
-    increment: 5,
-    availMin: 500,
-    availMax: 5000,
-  },
-  {
-    category: "GRAINS",
-    nameEn: "Wheat",
-    nameHi: "गेहूं",
-    unit: "KG",
-    basePrice: 25,
-    minQty: 20,
-    increment: 10,
-    availMin: 500,
-    availMax: 5000,
-  },
-  {
-    category: "GRAINS",
-    nameEn: "Maize",
-    nameHi: "मक्का",
-    unit: "KG",
-    basePrice: 20,
-    minQty: 20,
-    increment: 10,
-    availMin: 300,
-    availMax: 4000,
-  },
-  // FLOUR (3)
-  {
-    category: "FLOUR",
-    nameEn: "Wheat Flour (Atta)",
-    nameHi: "गेहूं का आटा",
-    unit: "KG",
-    basePrice: 32,
-    minQty: 10,
-    increment: 5,
-    availMin: 200,
-    availMax: 3000,
-  },
-  {
-    category: "FLOUR",
-    nameEn: "Maize Flour",
-    nameHi: "मक्के का आटा",
-    unit: "KG",
-    basePrice: 28,
-    minQty: 10,
-    increment: 5,
-    availMin: 100,
-    availMax: 2000,
-  },
-  {
-    category: "FLOUR",
-    nameEn: "Gram Flour (Besan)",
-    nameHi: "बेसन",
-    unit: "KG",
-    basePrice: 65,
-    minQty: 5,
-    increment: 5,
-    availMin: 100,
-    availMax: 1500,
-  },
-  // OIL (4)
-  {
-    category: "OIL",
-    nameEn: "Mustard Oil",
-    nameHi: "सरसों का तेल",
-    unit: "LITRE",
-    basePrice: 140,
-    minQty: 5,
-    increment: 5,
-    availMin: 100,
-    availMax: 2000,
-  },
-  {
-    category: "OIL",
-    nameEn: "Soybean Oil",
-    nameHi: "सोयाबीन तेल",
-    unit: "LITRE",
-    basePrice: 120,
-    minQty: 5,
-    increment: 5,
-    availMin: 100,
-    availMax: 2000,
-  },
-  {
-    category: "OIL",
-    nameEn: "Sunflower Oil",
-    nameHi: "सूरजमुखी तेल",
-    unit: "LITRE",
-    basePrice: 130,
-    minQty: 5,
-    increment: 5,
-    availMin: 100,
-    availMax: 2000,
-  },
-  {
-    category: "OIL",
-    nameEn: "Groundnut Oil",
-    nameHi: "मूंगफली का तेल",
-    unit: "LITRE",
-    basePrice: 160,
-    minQty: 5,
-    increment: 5,
-    availMin: 50,
-    availMax: 1000,
-  },
-  // DAIRY (3)
-  {
-    category: "DAIRY",
-    nameEn: "Fresh Milk",
-    nameHi: "ताजा दूध",
-    unit: "LITRE",
-    basePrice: 55,
-    minQty: 5,
-    increment: 1,
-    availMin: 50,
-    availMax: 500,
-  },
-  {
-    category: "DAIRY",
-    nameEn: "Paneer",
-    nameHi: "पनीर",
-    unit: "KG",
-    basePrice: 280,
-    minQty: 2,
-    increment: 1,
-    availMin: 20,
-    availMax: 200,
-  },
-  {
-    category: "DAIRY",
-    nameEn: "Ghee",
-    nameHi: "देसी घी",
-    unit: "KG",
-    basePrice: 500,
-    minQty: 1,
-    increment: 1,
-    availMin: 10,
-    availMax: 200,
-  },
-  // PULSES (5)
-  {
-    category: "PULSES",
-    nameEn: "Chana Dal",
-    nameHi: "चना दाल",
-    unit: "KG",
-    basePrice: 85,
-    minQty: 10,
-    increment: 5,
-    availMin: 100,
-    availMax: 2000,
-  },
-  {
-    category: "PULSES",
-    nameEn: "Moong Dal",
-    nameHi: "मूंग दाल",
-    unit: "KG",
-    basePrice: 95,
-    minQty: 10,
-    increment: 5,
-    availMin: 100,
-    availMax: 2000,
-  },
-  {
-    category: "PULSES",
-    nameEn: "Urad Dal",
-    nameHi: "उड़द दाल",
-    unit: "KG",
-    basePrice: 100,
-    minQty: 10,
-    increment: 5,
-    availMin: 100,
-    availMax: 2000,
-  },
-  {
-    category: "PULSES",
-    nameEn: "Toor Dal",
-    nameHi: "तुअर दाल",
-    unit: "KG",
-    basePrice: 110,
-    minQty: 10,
-    increment: 5,
-    availMin: 100,
-    availMax: 2000,
-  },
-  {
-    category: "PULSES",
-    nameEn: "Masoor Dal",
-    nameHi: "मसूर दाल",
-    unit: "KG",
-    basePrice: 90,
-    minQty: 10,
-    increment: 5,
-    availMin: 100,
-    availMax: 2000,
-  },
-  // SPICES (3)
-  {
-    category: "SPICES",
-    nameEn: "Turmeric Powder",
-    nameHi: "हल्दी पाउडर",
-    unit: "KG",
-    basePrice: 150,
-    minQty: 5,
-    increment: 1,
-    availMin: 20,
-    availMax: 200,
-  },
-  {
-    category: "SPICES",
-    nameEn: "Red Chilli Powder",
-    nameHi: "लाल मिर्च",
-    unit: "KG",
-    basePrice: 160,
-    minQty: 5,
-    increment: 1,
-    availMin: 20,
-    availMax: 200,
-  },
-  {
-    category: "SPICES",
-    nameEn: "Coriander Powder",
-    nameHi: "धनिया पाउडर",
-    unit: "KG",
-    basePrice: 120,
-    minQty: 5,
-    increment: 1,
-    availMin: 20,
-    availMax: 200,
-  },
-  // VEGETABLES (1)
-  {
-    category: "VEGETABLES",
-    nameEn: "Potato",
-    nameHi: "आलू",
-    unit: "KG",
-    basePrice: 25,
-    minQty: 20,
-    increment: 10,
-    availMin: 200,
-    availMax: 3000,
-  },
-  // FRUITS (1)
-  {
-    category: "FRUITS",
-    nameEn: "Banana",
-    nameHi: "केला",
-    unit: "DOZEN",
-    basePrice: 40,
-    minQty: 10,
-    increment: 5,
-    availMin: 100,
-    availMax: 1000,
-  },
-  // BEVERAGES (2)
-  {
-    category: "BEVERAGES",
-    nameEn: "Sugarcane Juice",
-    nameHi: "गन्ने का रस",
-    unit: "LITRE",
-    basePrice: 30,
-    minQty: 10,
-    increment: 5,
-    availMin: 50,
-    availMax: 500,
-  },
-  {
-    category: "BEVERAGES",
-    nameEn: "Lassi",
-    nameHi: "लस्सी",
-    unit: "LITRE",
-    basePrice: 50,
-    minQty: 5,
-    increment: 5,
-    availMin: 30,
-    availMax: 300,
-  },
-  // OTHER (1)
-  {
-    category: "OTHER",
-    nameEn: "Sugar",
-    nameHi: "चीनी",
-    unit: "KG",
-    basePrice: 42,
-    minQty: 20,
-    increment: 10,
-    availMin: 200,
-    availMax: 3000,
-  },
-];
-
-const BRANDS: Record<string, string[]> = {
-  OIL: ["Fortune", "Dhara", "Adani Wilmar", "Saffola"],
-  FLOUR: ["Aashirvaad", "Patanjali", "Pillsbury", "Nature Fresh"],
-  DAIRY: ["Amul", "Parag", "Mother Dairy", "Param"],
-  GRAINS: ["Daawat", "India Gate", "Kohinoor", "Lal Qilla"],
-  PULSES: ["Tata Sampann", "Haldiram", "24 Mantra", "Patanjali"],
-  SPICES: ["Everest", "MDH", "Badshah", "Catch"],
-  VEGETABLES: ["Farm Fresh", "Fresh & Go"],
-  FRUITS: ["Go Bananas", "Fresh Bazar"],
-  BEVERAGES: ["Sugarcane King", "Dairy Best"],
-  OTHER: ["Uttam Sugar", "EID Parry"],
-};
-
-function getBrand(cat: ProductCategory): string {
-  const list = BRANDS[cat as string] ?? BRANDS.OTHER;
-  return list[Math.floor(Math.random() * list.length)] ?? "Local Brand";
-}
-
-interface ProductRow {
-  sellerId: string;
   nameEn: string;
   nameHi: string;
   description: string;
-  category: ProductCategory;
   isBranded: boolean;
   unit: ProductUnit;
   unitIncrement: number;
   minOrderQuantity: number;
   maxOrderQuantity: number;
   available: number;
-  latitude: number;
-  longitude: number;
-  city: string;
+  basePrice: number;
+  bulkPrice: number;
+  hasDeal: boolean;
+  discountPercent?: number;
 }
 
-function buildVariations(
-  tmpl: Template,
-  sellerId: string,
-  lat: number,
-  lng: number,
-  city: string,
-  priceMod: number,
-): ProductRow[] {
-  const loc1 = jitter(lat, lng);
-  const loc2 = jitter(lat, lng);
-  const brand = getBrand(tmpl.category);
-  const avail1 = randInt(tmpl.availMin, tmpl.availMax);
-  const avail2 = randInt(tmpl.availMin, Math.floor(tmpl.availMax * 0.7));
+const CATALOG: ProductTemplate[] = [
+  {
+    slug: "basmati-rice",
+    category: "GRAINS",
+    nameEn: "Basmati Rice (1121 Sella)",
+    nameHi: "बासमती चावल (1121 सेला)",
+    description: "Long-grain aged basmati rice direct from Gorakhpur mandi.",
+    isBranded: false,
+    unit: "KG",
+    unitIncrement: 5,
+    minOrderQuantity: 20,
+    maxOrderQuantity: 1000,
+    available: 1200,
+    basePrice: 82,
+    bulkPrice: 74,
+    hasDeal: true,
+    discountPercent: 10,
+  },
+  {
+    slug: "wheat-flour-atta",
+    category: "FLOUR",
+    nameEn: "Chakki Fresh Wheat Flour (Atta)",
+    nameHi: "चक्की फ्रेश गेहूं का आटा",
+    description: "Stone-milled sharbati wheat atta packed in 25kg/50kg sacks.",
+    isBranded: true,
+    unit: "KG",
+    unitIncrement: 5,
+    minOrderQuantity: 25,
+    maxOrderQuantity: 1000,
+    available: 900,
+    basePrice: 34,
+    bulkPrice: 30,
+    hasDeal: false,
+  },
+  {
+    slug: "mustard-oil",
+    category: "OIL",
+    nameEn: "Kachi Ghani Mustard Oil",
+    nameHi: "कच्ची घानी सरसों का तेल",
+    description: "Cold-pressed pure mustard oil in 15L wholesale tins.",
+    isBranded: false,
+    unit: "LITRE",
+    unitIncrement: 5,
+    minOrderQuantity: 15,
+    maxOrderQuantity: 500,
+    available: 600,
+    basePrice: 142,
+    bulkPrice: 132,
+    hasDeal: true,
+    discountPercent: 8,
+  },
+  {
+    slug: "toor-dal",
+    category: "PULSES",
+    nameEn: "Unpolished Toor Dal",
+    nameHi: "बिना पॉलिश तुअर दाल",
+    description: "Clean graded arhar dal for kirana retail.",
+    isBranded: true,
+    unit: "KG",
+    unitIncrement: 5,
+    minOrderQuantity: 10,
+    maxOrderQuantity: 500,
+    available: 750,
+    basePrice: 118,
+    bulkPrice: 108,
+    hasDeal: false,
+  },
+  {
+    slug: "desi-ghee",
+    category: "DAIRY",
+    nameEn: "Pure Desi Cow Ghee",
+    nameHi: "शुद्ध देसी गाय का घी",
+    description: "Farm-fresh bilona ghee available in bulk jars.",
+    isBranded: false,
+    unit: "KG",
+    unitIncrement: 1,
+    minOrderQuantity: 2,
+    maxOrderQuantity: 100,
+    available: 150,
+    basePrice: 540,
+    bulkPrice: 495,
+    hasDeal: true,
+    discountPercent: 12,
+  },
+  {
+    slug: "turmeric-powder",
+    category: "SPICES",
+    nameEn: "Salem Haldi (Turmeric Powder)",
+    nameHi: "हल्दी पाउडर",
+    description: "High-curcumin finely ground turmeric powder.",
+    isBranded: true,
+    unit: "KG",
+    unitIncrement: 1,
+    minOrderQuantity: 5,
+    maxOrderQuantity: 200,
+    available: 300,
+    basePrice: 165,
+    bulkPrice: 148,
+    hasDeal: false,
+  },
+  {
+    slug: "potato-bulk",
+    category: "VEGETABLES",
+    nameEn: "Chipsona Potato (Cold Store)",
+    nameHi: "चिपसोना आलू",
+    description: "Sorted cold-storage potatoes in 50kg gunny bags.",
+    isBranded: false,
+    unit: "KG",
+    unitIncrement: 10,
+    minOrderQuantity: 50,
+    maxOrderQuantity: 2000,
+    available: 2500,
+    basePrice: 24,
+    bulkPrice: 20,
+    hasDeal: false,
+  },
+  {
+    slug: "sugar-m30",
+    category: "OTHER",
+    nameEn: "Refined M-30 Sugar",
+    nameHi: "चीनी (M-30)",
+    description: "Medium-crystal white sugar direct from eastern UP mills.",
+    isBranded: true,
+    unit: "KG",
+    unitIncrement: 10,
+    minOrderQuantity: 50,
+    maxOrderQuantity: 2000,
+    available: 1800,
+    basePrice: 42,
+    bulkPrice: 39,
+    hasDeal: true,
+    discountPercent: 5,
+  },
+];
 
-  return [
-    {
-      sellerId,
-      nameEn: `${tmpl.nameEn} (Local)`,
-      nameHi: `${tmpl.nameHi} (स्थानीय)`,
-      description: `Premium quality ${tmpl.nameEn.toLowerCase()} sourced from local farmers. Freshly milled, no additives.`,
-      category: tmpl.category,
-      isBranded: false,
-      unit: tmpl.unit,
-      unitIncrement: tmpl.increment,
-      minOrderQuantity: tmpl.minQty,
-      maxOrderQuantity: tmpl.availMax,
-      available: avail1,
-      latitude: loc1.lat,
-      longitude: loc1.lng,
-      city,
-    },
-    {
-      sellerId,
-      nameEn: `${tmpl.nameEn} (${brand})`,
-      nameHi: `${tmpl.nameHi} (${brand})`,
-      description: `Branded ${tmpl.nameEn.toLowerCase()} by ${brand}. Machine cleaned, quality sealed. Preferred by retail chains.`,
-      category: tmpl.category,
-      isBranded: true,
-      unit: tmpl.unit,
-      unitIncrement: tmpl.increment,
-      minOrderQuantity: tmpl.minQty,
-      maxOrderQuantity: tmpl.availMax,
-      available: avail2,
-      latitude: loc2.lat,
-      longitude: loc2.lng,
-      city,
-    },
-  ];
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// MAIN
-// ─────────────────────────────────────────────────────────────────────────────
+const DEMO_BUYERS = [
+  { phone: "9876540099", name: "Demo Buyer (Primary)", city: "Gorakhpur" },
+  { phone: "9876540010", name: "Test Buyer One", city: "Gorakhpur" },
+  { phone: "9876540011", name: "Test Buyer Two", city: "Deoria" },
+];
 
 async function main() {
-  console.log("🌱  Kridha seed starting...\n");
+  console.log("🌱  Kridha idempotent dev seed starting...\n");
 
-  // ── STEP 1: CLEANUP ────────────────────────────────────────────────────────
-  console.log("🗑️   Cleaning up existing data...");
-  await prisma.adminAuditLog.deleteMany();
-  await prisma.adminUser.deleteMany();
-  await prisma.webhookLog.deleteMany();
-  await prisma.refund.deleteMany();
-  await prisma.payout.deleteMany();
-  await prisma.payment.deleteMany();
-  await prisma.orderItem.deleteMany();
-  await prisma.orderStatusHistory.deleteMany();
-  await prisma.subOrder.deleteMany();
-  await prisma.order.deleteMany();
-  await prisma.cartItem.deleteMany();
-  await prisma.cartSession.deleteMany();
-  await prisma.savedProduct.deleteMany();
-  await prisma.review.deleteMany();
-  await prisma.priceTier.deleteMany();
-  await prisma.deal.deleteMany();
-  await prisma.product.deleteMany();
-  await prisma.pickupWindow.deleteMany();
-  await prisma.sellerProfile.deleteMany();
-  await prisma.userSession.deleteMany();
-  await prisma.notification.deleteMany();
-  await prisma.otpRequest.deleteMany();
-  await prisma.user.deleteMany();
-  console.log("   ✅  Cleanup complete\n");
-
-  // ── STEP 2: PLATFORM CONFIG ────────────────────────────────────────────────
+  // 1. PlatformConfig singleton
   await prisma.platformConfig.upsert({
     where: { id: "singleton" },
     create: {
@@ -625,286 +329,217 @@ async function main() {
     },
     update: {},
   });
-  console.log("⚙️   PlatformConfig upserted\n");
 
-  // ── STEP 3: HASH PIN ────────────────────────────────────────────────────────
   const pinHash = await argon2.hash("1234");
+  const dealExpiry = new Date(Date.now() + 7 * 24 * 3_600_000);
 
-  // ── STEP 4: COORDINATES + PHONES ──────────────────────────────────────────
-  const sellerCoords = SELLER_DATA.map(() =>
-    randomPointNearby(BASE_LAT, BASE_LNG, 50),
-  );
-  const phones = generatePhones(11);
+  // 2. Demo buyers
+  for (const b of DEMO_BUYERS) {
+    await prisma.user.upsert({
+      where: { phone: b.phone },
+      update: { name: b.name, city: b.city, deletedAt: null },
+      create: {
+        phone: b.phone,
+        pinHash,
+        name: b.name,
+        city: b.city,
+        state: "Uttar Pradesh",
+        preferredLang: Language.hi,
+        roles: [Role.BUYER],
+        reliabilityScore: 100,
+      },
+    });
+  }
 
-  // ── STEP 5: SELLER USERS ──────────────────────────────────────────────────
-  console.log("👤  Creating seller users...");
-  const sellerUsers = await Promise.all(
-    SELLER_DATA.map((s, i) =>
-      prisma.user.create({
-        data: {
-          phone: phones[i],
-          pinHash: pinHash,
-          name: s.name,
-          city: CITIES[i],
-          state: "Uttar Pradesh",
-          preferredLang: "hi" as Language,
-          roles: ["BUYER", "SELLER"] as Role[],
-          reliabilityScore: 100,
-        },
-      }),
-    ),
-  );
-  console.log(`   ✅  ${sellerUsers.length} seller users created\n`);
+  // 3. Verified sellers + pickup windows + deterministic products/tiers/deals
+  let productCount = 0;
+  let dealCount = 0;
 
-  // ── STEP 6: SELLER PROFILES ───────────────────────────────────────────────
-  console.log("🏪  Creating seller profiles...");
-  await Promise.all(
-    SELLER_DATA.map((s, i) =>
-      prisma.sellerProfile.create({
-        data: {
-          userId: sellerUsers[i].id,
-          storeName: s.storeName,
-          street: s.street,
-          city: CITIES[i],
-          state: "Uttar Pradesh",
-          pinCode: `${273000 + randInt(1, 99)}`,
-          latitude: sellerCoords[i].lat,
-          longitude: sellerCoords[i].lng,
-          businessType: s.businessType,
-          panNumber: `${["AASP", "BKLT", "CMRV", "DGJK", "EKNS"][i % 5]}${randInt(1000, 9999)}F`,
-          kycStatus: "VERIFIED" as KycStatus,
-          profileStatus: "VERIFIED" as SellerStatus,
-          bankVerified: true,
-          accountHolderName: s.name,
-          accountNumber: `${randInt(10000000, 99999999)}${randInt(1000, 9999)}`,
-          ifscCode: [
-            "SBIN0001234",
-            "PUNB0123400",
-            "HDFC0000123",
-            "UTIB0001234",
-            "UBIN0123456",
-          ][i % 5],
-          bankName: [
-            "State Bank of India",
-            "Punjab National Bank",
-            "HDFC Bank",
-            "Axis Bank",
-            "Union Bank",
-          ][i % 5],
-          sellerRating: roundTo(rand(3.5, 5.0), 1),
-          sellerRatingCount: randInt(10, 200),
-          reliabilityScore: roundTo(rand(70, 100), 0),
-          storeImages: [],
-        },
-      }),
-    ),
-  );
-  console.log(`   ✅  ${SELLER_DATA.length} seller profiles created\n`);
+  for (let sIdx = 0; sIdx < SELLERS.length; sIdx++) {
+    const s = SELLERS[sIdx];
 
-  // ── STEP 7: PICKUP WINDOWS ────────────────────────────────────────────────
-  console.log("🕐  Creating pickup windows...");
-  await prisma.pickupWindow.createMany({
-    data: sellerUsers.flatMap((u) => [
-      {
-        sellerId: u.id,
+    const sellerUser = await prisma.user.upsert({
+      where: { phone: s.phone },
+      update: {
+        name: s.name,
+        city: s.city,
+        roles: [Role.BUYER, Role.SELLER],
+        deletedAt: null,
+      },
+      create: {
+        phone: s.phone,
+        pinHash,
+        name: s.name,
+        city: s.city,
+        state: "Uttar Pradesh",
+        preferredLang: Language.hi,
+        roles: [Role.BUYER, Role.SELLER],
+        reliabilityScore: 100,
+      },
+    });
+
+    await prisma.sellerProfile.upsert({
+      where: { userId: sellerUser.id },
+      update: {
+        storeName: s.storeName,
+        kycStatus: KycStatus.VERIFIED,
+        profileStatus: SellerStatus.VERIFIED,
+        bankVerified: true,
+      },
+      create: {
+        userId: sellerUser.id,
+        storeName: s.storeName,
+        street: s.street,
+        city: s.city,
+        state: "Uttar Pradesh",
+        pinCode: s.pinCode,
+        latitude: s.lat,
+        longitude: s.lng,
+        businessType: s.businessType,
+        panNumber: s.panNumber,
+        kycStatus: KycStatus.VERIFIED,
+        profileStatus: SellerStatus.VERIFIED,
+        bankVerified: true,
+        accountHolderName: s.name,
+        accountNumber: s.accountNumber,
+        ifscCode: s.ifscCode,
+        bankName: s.bankName,
+        sellerRating: s.rating,
+        sellerRatingCount: s.ratingCount,
+        reliabilityScore: 95,
+        storeImages: [],
+      },
+    });
+
+    // Deterministic pickup windows (2 per seller)
+    const morningId = `seed-win-m-${sIdx + 1}`;
+    const eveningId = `seed-win-e-${sIdx + 1}`;
+
+    await prisma.pickupWindow.upsert({
+      where: { id: morningId },
+      update: { deletedAt: null },
+      create: {
+        id: morningId,
+        sellerId: sellerUser.id,
         labelEn: "Morning Slot",
         labelHi: "सुबह का समय",
-        startTime: "06:00",
-        endTime: "10:00",
+        startTime: "07:00",
+        endTime: "11:00",
         daysActive: [1, 2, 3, 4, 5, 6],
       },
-      {
-        sellerId: u.id,
+    });
+
+    await prisma.pickupWindow.upsert({
+      where: { id: eveningId },
+      update: { deletedAt: null },
+      create: {
+        id: eveningId,
+        sellerId: sellerUser.id,
         labelEn: "Evening Slot",
         labelHi: "शाम का समय",
         startTime: "16:00",
-        endTime: "19:00",
-        daysActive: [1, 2, 3, 4, 5],
+        endTime: "20:00",
+        daysActive: [1, 2, 3, 4, 5, 6, 7],
       },
-    ]),
-  });
-  console.log(`   ✅  ${sellerUsers.length * 2} pickup windows created\n`);
-
-  // ── STEP 8: PRODUCTS via raw INSERT ──────────────────────────────────────
-  // WHY RAW INSERT (not createMany):
-  //   The `location` column is Unsupported("geography(Point,4326)") — Prisma
-  //   skips it in createMany. We use raw INSERT to include latitude/longitude.
-  //
-  // WHY location IS NOT IN THE INSERT:
-  //   `location` is a GENERATED ALWAYS column in Neon — Postgres computes it
-  //   automatically from latitude/longitude. Setting it manually throws error 428C9.
-  //   We insert latitude + longitude → Postgres generates location automatically.
-  //   The 50km geographic distribution is fully preserved via latitude/longitude.
-  console.log("📦  Creating products...");
-
-  const allProductRows: ProductRow[] = [];
-  sellerUsers.forEach((user, i) => {
-    const priceMod = rand(-0.15, 0.2);
-    const { lat, lng } = sellerCoords[i];
-    TEMPLATES.forEach((tmpl) => {
-      allProductRows.push(
-        ...buildVariations(tmpl, user.id, lat, lng, CITIES[i], priceMod),
-      );
     });
-  });
 
-  // Batch in groups of 50 — avoids Neon statement size limits
-  const BATCH = 50;
-  const insertedIds: string[] = [];
+    // Deterministic products (8 per seller = 40 products total — Supabase free-tier friendly)
+    for (const tmpl of CATALOG) {
+      const prodId = `seed-prod-${sIdx + 1}-${tmpl.slug}`;
+      const existingProd = await prisma.product.findUnique({
+        where: { id: prodId },
+        select: { id: true },
+      });
 
-  for (let i = 0; i < allProductRows.length; i += BATCH) {
-    const batch = allProductRows.slice(i, i + BATCH);
-    const ids = await Promise.all(
-      batch.map(async (p) => {
-        const result = await prisma.$queryRaw<{ id: string }[]>`
+      if (!existingProd) {
+        // Raw INSERT omits GENERATED ALWAYS `location` geography column
+        await prisma.$executeRaw`
           INSERT INTO "Product" (
-            "id","sellerId", "nameEn", "nameHi", "description",
+            "id", "sellerId", "nameEn", "nameHi", "description",
             "category", "isBranded", "unit", "unitIncrement",
             "minOrderQuantity", "maxOrderQuantity", "available",
             "imageUrls", "latitude", "longitude", "city",
             "productStatus", "updatedAt"
           ) VALUES (
-            ${cuid()},
-            ${p.sellerId},
-            ${p.nameEn},
-            ${p.nameHi},
-            ${p.description},
-            ${p.category}::"ProductCategory",
-            ${p.isBranded},
-            ${p.unit}::"ProductUnit",
-            ${p.unitIncrement},
-            ${p.minOrderQuantity},
-            ${p.maxOrderQuantity},
-            ${p.available},
+            ${prodId},
+            ${sellerUser.id},
+            ${tmpl.nameEn},
+            ${tmpl.nameHi},
+            ${tmpl.description},
+            ${tmpl.category}::"ProductCategory",
+            ${tmpl.isBranded},
+            ${tmpl.unit}::"ProductUnit",
+            ${tmpl.unitIncrement},
+            ${tmpl.minOrderQuantity},
+            ${tmpl.maxOrderQuantity},
+            ${tmpl.available},
             ARRAY[]::TEXT[],
-            ${p.latitude},
-            ${p.longitude},
-            ${p.city},
+            ${s.lat},
+            ${s.lng},
+            ${s.city},
             'ACTIVE'::"ProductStatus",
             NOW()
           )
-          RETURNING "id"
+          ON CONFLICT ("id") DO NOTHING
         `;
-        return result[0].id;
-      }),
-    );
-    insertedIds.push(...ids);
-    console.log(
-      `   📦  ${Math.min(i + BATCH, allProductRows.length)}/${allProductRows.length} inserted...`,
-    );
+      }
+      productCount++;
+
+      // Upsert deterministic price tiers
+      await prisma.priceTier.upsert({
+        where: { id: `seed-tier-1-${prodId}` },
+        update: { pricePerUnit: tmpl.basePrice },
+        create: {
+          id: `seed-tier-1-${prodId}`,
+          productId: prodId,
+          minQty: tmpl.minOrderQuantity,
+          maxQty: tmpl.minOrderQuantity * 4,
+          pricePerUnit: tmpl.basePrice,
+        },
+      });
+
+      await prisma.priceTier.upsert({
+        where: { id: `seed-tier-2-${prodId}` },
+        update: { pricePerUnit: tmpl.bulkPrice },
+        create: {
+          id: `seed-tier-2-${prodId}`,
+          productId: prodId,
+          minQty: tmpl.minOrderQuantity * 4 + 1,
+          maxQty: null,
+          pricePerUnit: tmpl.bulkPrice,
+        },
+      });
+
+      if (tmpl.hasDeal && tmpl.discountPercent) {
+        await prisma.deal.upsert({
+          where: { id: `seed-deal-${prodId}` },
+          update: {
+            discountPercent: tmpl.discountPercent,
+            expiresAt: dealExpiry,
+            status: DealStatus.ACTIVE,
+          },
+          create: {
+            id: `seed-deal-${prodId}`,
+            productId: prodId,
+            sellerId: sellerUser.id,
+            discountPercent: tmpl.discountPercent,
+            expiresAt: dealExpiry,
+            status: DealStatus.ACTIVE,
+          },
+        });
+        dealCount++;
+      }
+    }
   }
 
-  console.log(`   ✅  ${insertedIds.length} products created\n`);
-
-  // ── STEP 9: PRICE TIERS ────────────────────────────────────────────────────
-  console.log("💰  Creating price tiers...");
-
-  const allProducts = await prisma.product.findMany({
-    select: { id: true, nameEn: true, minOrderQuantity: true },
-  });
-
-  const allTierInputs: Prisma.PriceTierCreateManyInput[] = [];
-  for (const prod of allProducts) {
-    const baseName = prod.nameEn.replace(/ \(.*\)$/, "");
-    const tmpl = TEMPLATES.find((t) => t.nameEn === baseName);
-    const tmplPrice = tmpl?.basePrice ?? 50;
-    const isBranded = !prod.nameEn.includes("(Local)");
-    const sellerMod = rand(-0.15, 0.2);
-    const basePrice = roundTo(
-      tmplPrice * (1 + sellerMod) * (isBranded ? 1.08 : 1),
-      2,
-    );
-    const minQ = prod.minOrderQuantity;
-
-    allTierInputs.push(
-      {
-        productId: prod.id,
-        minQty: minQ,
-        maxQty: minQ * 4,
-        pricePerUnit: basePrice,
-      },
-      {
-        productId: prod.id,
-        minQty: minQ * 4 + 0.01,
-        maxQty: null,
-        pricePerUnit: roundTo(basePrice * 0.9, 2),
-      },
-    );
-  }
-  await prisma.priceTier.createMany({ data: allTierInputs });
-  console.log(`   ✅  ${allTierInputs.length} price tiers created\n`);
-
-  // ── STEP 10: DEALS ────────────────────────────────────────────────────────
-  console.log("🏷️   Creating deals on 20% of products...");
-
-  const dealCount = Math.floor(allProducts.length * 0.2);
-  const shuffledIds = [...allProducts]
-    .sort(() => Math.random() - 0.5)
-    .slice(0, dealCount);
-  const dealProducts = await prisma.product.findMany({
-    where: { id: { in: shuffledIds.map((p) => p.id) } },
-    select: { id: true, sellerId: true },
-  });
-
-  const now = new Date();
-  await prisma.deal.createMany({
-    data: dealProducts.map((p) => ({
-      productId: p.id,
-      sellerId: p.sellerId,
-      discountPercent: roundTo(rand(5, 20), 0),
-      expiresAt: new Date(now.getTime() + rand(24, 7 * 24) * 3600 * 1000),
-      status: "ACTIVE" as DealStatus,
-    })),
-  });
-  console.log(`   ✅  ${dealProducts.length} active deals created\n`);
-
-  // ── STEP 11: TEST BUYER ───────────────────────────────────────────────────
-  const buyerPhone = phones[10];
-  await prisma.user.create({
-    data: {
-      phone: buyerPhone,
-      pinHash: pinHash,
-      name: "Test Buyer",
-      city: "Gorakhpur",
-      state: "Uttar Pradesh",
-      preferredLang: "hi" as Language,
-      roles: ["BUYER"] as Role[],
-      reliabilityScore: 100,
-    },
-  });
-  console.log(`👤  Test buyer created: ${buyerPhone}\n`);
-
-  // ── STEP 12: SUMMARY ──────────────────────────────────────────────────────
-  const finalProductCount = await prisma.product.count();
-  const finalDealCount = await prisma.deal.count();
-
-  console.log(
-    "═══════════════════════════════════════════════════════════════",
-  );
-  console.log("✅  KRIDHA SEED COMPLETE");
-  console.log(
-    "═══════════════════════════════════════════════════════════════",
-  );
-  console.log(`\n📊  Products created   : ${finalProductCount}`);
-  console.log(
-    `🏷️   Deals created      : ${finalDealCount} (~${((finalDealCount / finalProductCount) * 100).toFixed(0)}% of products)`,
-  );
-  console.log(
-    `🗂️   Categories         : GRAINS, FLOUR, OIL, DAIRY, PULSES, SPICES, VEGETABLES, FRUITS, BEVERAGES, OTHER`,
-  );
-  console.log(
-    `\n🏪  All 10 sellers are VERIFIED (KYC ✅  Profile ✅  Bank ✅)\n`,
-  );
-  console.log("📱  Seller login phones (PIN: 1234 for all):");
-  SELLER_DATA.forEach((s, i) => {
-    console.log(
-      `   ${String(i + 1).padStart(2, " ")}. ${phones[i]}  —  ${s.storeName.padEnd(28)} (${CITIES[i]})`,
-    );
-  });
-  console.log(`\n👤  Test buyer phone   : ${buyerPhone}  (PIN: 1234)`);
-  console.log(
-    "\n═══════════════════════════════════════════════════════════════\n",
-  );
+  console.log("═══════════════════════════════════════════════════════════");
+  console.log("✅  KRIDHA IDEMPOTENT DEV SEED COMPLETE");
+  console.log("═══════════════════════════════════════════════════════════");
+  console.log(`🏪  Verified Sellers : ${SELLERS.length} (9876540001..9876540005, PIN: 1234)`);
+  console.log(`👤  Demo Buyers      : ${DEMO_BUYERS.length} (9876540099, 9876540010, 9876540011, PIN: 1234)`);
+  console.log(`📦  Products         : ${productCount}`);
+  console.log(`🏷️   Active Deals     : ${dealCount}`);
+  console.log("═══════════════════════════════════════════════════════════\n");
 }
 
 main()
