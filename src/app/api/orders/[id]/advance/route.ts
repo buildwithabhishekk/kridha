@@ -1,12 +1,21 @@
+/**
+ * GET / POST /api/orders/[id]/advance
+ * Returns or recreates a Razorpay advance order for a PENDING SubOrder.
+ *
+ * Security invariants:
+ * - Enforces buyer ownership BEFORE leaking expiry (`410 ORDER_EXPIRED`) or Razorpay IDs.
+ * - Triggers lazy stock release if the 15-minute payment window has elapsed.
+ */
+
+import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { ERR } from "@/lib/errors";
 import { releaseExpiredHoldsForProduct } from "@/lib/expiry";
 import { getUser } from "@/lib/get-user";
 import { handleError } from "@/lib/handleError";
 import { paymentService } from "@/services/payment.service";
-import { NextRequest, NextResponse } from "next/server";
 
-export async function GET(
+async function handleAdvance(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
@@ -16,35 +25,34 @@ export async function GET(
 
     const sub = await prisma.subOrder.findUnique({
       where: { id },
-      include: { order: true, payments: true },
+      include: {
+        order: { select: { buyerId: true } },
+        payments: { select: { status: true } },
+        orderItems: { select: { productId: true }, take: 1 },
+      },
     });
 
     if (!sub) throw ERR.SUBORDER_NOT_FOUND;
+    if (sub.order.buyerId !== user.userId) throw ERR.FORBIDDEN;
 
-    // If PENDING and payment window expired — auto-cancel and tell frontend
     const isExpired =
       sub.status === "PENDING" &&
       sub.createdAt < new Date(Date.now() - 15 * 60_000) &&
       !sub.payments.some((p) => p.status === "PAID");
 
     if (isExpired) {
-      // Cancel  and Release stock
-      // await releaseExpiredHoldsForProduct(
-      //   (
-      //     await prisma.orderItem.findFirst({
-      //       where: { subOrderId: id },
-      //     })
-      //   )?.productId ?? "",
-      // ).catch(() => {});
+      const firstProductId = sub.orderItems[0]?.productId;
+      if (firstProductId) {
+        await releaseExpiredHoldsForProduct(firstProductId).catch(() => {});
+      }
 
-      // Return a specific code so frontend can redirect to Product Page
       return NextResponse.json(
         {
           success: false,
           code: "ORDER_EXPIRED",
-          message: "PAyment window expired. Please place a new order",
+          message: "Payment window expired. Please place a new order.",
         },
-        { status: 410 }, // 410 Gone - resource no longer valid
+        { status: 410 },
       );
     }
 
@@ -54,3 +62,6 @@ export async function GET(
     return handleError(err);
   }
 }
+
+export const GET = handleAdvance;
+export const POST = handleAdvance;

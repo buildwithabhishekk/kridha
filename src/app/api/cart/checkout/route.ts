@@ -1,12 +1,12 @@
+import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { ERR } from "@/lib/errors";
-import { releaseExpiredHoldsForProduct } from "@/lib/expiry";
 import { getUser } from "@/lib/get-user";
 import { handleError } from "@/lib/handleError";
+import { withLogger } from "@/lib/withLogger";
 import { orderService } from "@/services/order.service";
-import { NextRequest, NextResponse } from "next/server";
 
-export async function POST(req: NextRequest) {
+export const POST = withLogger(async (req: NextRequest) => {
   try {
     const user = await getUser(req);
 
@@ -15,13 +15,6 @@ export async function POST(req: NextRequest) {
       include: { cartItems: true },
     });
     if (!cart) throw ERR.CART_EMPTY;
-
-    // Release any expired holds on products in this cart
-    // before attempting to lock stock for the new order
-    // const productIds = cart.cartItems.map((ci) => ci.productId);
-    // await Promise.all(
-    //   productIds.map((id) => releaseExpiredHoldsForProduct(id)),
-    // );
 
     const result = await orderService.createFromCart(user.userId, cart.id);
 
@@ -61,4 +54,4 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     return handleError(err);
   }
-}
+}, "cart.checkout");

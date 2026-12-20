@@ -1,140 +1,158 @@
+/**
+ * POST /api/webhooks/razorpay
+ *
+ * Four strict webhook invariants:
+ * 1. Read exact raw text before JSON parsing; verify HMAC-SHA256 in constant time (length-safe).
+ * 2. Acquire idempotency lock via `WebhookLog` `@unique` constraint catching Prisma P2002
+ *    (eliminates race conditions under concurrent duplicate deliveries).
+ * 3. Support all 8 Razorpay event types via namespaced idempotency keys (`extractWebhookIdempotencyKey`).
+ * 4. Always return HTTP 200 to verified/ignored payloads so Razorpay never enters infinite retry storms.
+ */
+
 import { NextRequest, NextResponse } from "next/server";
-import crypto from "crypto";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { logger } from "@/lib/logger";
-import * as Sentry from "@sentry/nextjs";
+import { metrics } from "@/lib/metrics";
 import { withLogger } from "@/lib/withLogger";
-import { handleError } from "@/lib/handleError";
-import { paymentService } from "@/services/payment.service";
+import {
+  extractWebhookIdempotencyKey,
+  verifyWebhookSignature,
+} from "@/lib/razorpay";
+import {
+  paymentService,
+  type RazorpayWebhookPayload,
+} from "@/services/payment.service";
 
-// Razorpay sends raw body - must not parse as JSON before verifying
-// Four rules: always 200, HMAC verify first, idempotency check, atomic transaction
 export const POST = withLogger(async (req: NextRequest) => {
   try {
-    const rawBody = await req.text(); // raw text, not req.json()
-    const signature = req.headers.get("x-razorpay-signature") ?? "";
+    const rawBody = await req.text();
+    const signature = req.headers.get("x-razorpay-signature");
 
-    // Step 1: Verify HMAC signature
-    const expectedSignature = crypto
-      .createHmac("sha256", process.env.RAZORPAY_WEBHOOK_SECRET!)
-      .update(rawBody)
-      .digest("hex");
-
-    const isValid = crypto.timingSafeEqual(
-      Buffer.from(signature),
-      Buffer.from(expectedSignature),
-    );
-
-    if (!isValid) {
+    // Step 1: Length-safe constant-time HMAC-SHA256 verification
+    if (!verifyWebhookSignature(rawBody, signature)) {
+      metrics.paymentEvent("webhook_signature_invalid");
       logger.warn(
-        {
-          event: "webhook.signature_invalid",
-        },
-        "invalid Razorpay signature",
+        { event: "webhook.signature_invalid" },
+        "Rejected Razorpay webhook with invalid or missing signature",
       );
-      return NextResponse.json({ received: true }); // still return 200 to avoid retries
+      return NextResponse.json({ received: true }, { status: 200 });
     }
 
-    const payload = JSON.parse(rawBody);
-    const event = payload.event as string;
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(rawBody) as Record<string, unknown>;
+    } catch {
+      logger.warn({ event: "webhook.malformed_json" }, "Invalid webhook JSON");
+      return NextResponse.json({ received: true }, { status: 200 });
+    }
+
+    const event = typeof parsed.event === "string" ? parsed.event : "";
+    const extracted = extractWebhookIdempotencyKey(event, parsed);
+
+    if (!extracted) {
+      logger.info(
+        { event: "webhook.unstructured", razorpayEvent: event },
+        "Ignored webhook without extractable entity ID",
+      );
+      return NextResponse.json({ received: true }, { status: 200 });
+    }
 
     logger.info(
       {
         event: "webhook.received",
         razorpayEvent: event,
+        idempotencyKey: extracted.key,
       },
-      "webhook received",
+      "Verified Razorpay webhook received",
     );
 
-    // Step 2: Idempotency Check - @unique constraint (Extract paymentId from whichever event type)
-    const paymentId =
-      payload.payload?.payment?.entity?.id ??
-      payload.payload?.payment_link?.entity?.payments?.[0]?.payment?.entity
-        ?.id ??
-      null;
-
-    if (!paymentId) {
-      return NextResponse.json({ received: true }); // unstructured event — ignore
-    }
-
-    if (paymentId) {
-      const existing = await prisma.webhookLog.findUnique({
-        where: { razorpayPaymentId: paymentId },
+    // Step 2: Atomic idempotency claim via DB @unique constraint (catches P2002 on concurrent duplicates)
+    try {
+      await prisma.webhookLog.create({
+        data: {
+          razorpayPaymentId: extracted.key,
+          eventType: event,
+        },
       });
-
-      if (existing) {
+    } catch (err) {
+      if (
+        err instanceof Prisma.PrismaClientKnownRequestError &&
+        err.code === "P2002"
+      ) {
+        metrics.paymentEvent("webhook_duplicate");
         logger.info(
           {
-            event: "webhook_duplicates",
-            paymentId,
+            event: "webhook.duplicate",
+            razorpayEvent: event,
+            idempotencyKey: extracted.key,
           },
-          "duplicate webhook - already processed",
+          "Duplicate webhook ignored via DB unique constraint",
         );
-        return NextResponse.json({ received: true }); // already processed
+        return NextResponse.json({ received: true }, { status: 200 });
       }
+      throw err;
     }
 
-    await prisma.webhookLog.create({
-      data: {
-        razorpayPaymentId: paymentId!,
-        eventType: event,
-      },
-    });
-
-    // Step 3: Route Handler
+    // Step 3: Dispatch to typed handler
+    const webhookPayload = parsed as unknown as RazorpayWebhookPayload;
     try {
       switch (event) {
         case "payment.captured":
-          await paymentService.handlePaymentCaptured(payload, paymentId);
+          await paymentService.handlePaymentCaptured(
+            webhookPayload,
+            extracted.paymentId,
+          );
           break;
 
         case "payment.failed":
-          await paymentService.handlePaymentFailed(payload);
+          await paymentService.handlePaymentFailed(webhookPayload);
           break;
 
         case "payment_link.paid":
-          await paymentService.handlePaymentLinkPaid(payload, paymentId);
+          await paymentService.handlePaymentLinkPaid(
+            webhookPayload,
+            extracted.paymentId,
+          );
           break;
 
         case "payment_link.expired":
-          await paymentService.handlePaymentLinkExpired(payload);
+          await paymentService.handlePaymentLinkExpired(webhookPayload);
           break;
 
         case "refund.processed":
-          await paymentService.handleRefundProcessed(payload);
+          await paymentService.handleRefundProcessed(webhookPayload);
           break;
 
         case "refund.failed":
-          await paymentService.handleRefundFailed(payload);
+          await paymentService.handleRefundFailed(webhookPayload);
           break;
 
         case "payment.dispute.created":
-          await paymentService.handleDisputeCreated(payload);
+          await paymentService.handleDisputeCreated(webhookPayload);
           break;
 
         case "payment.dispute.won":
         case "payment.dispute.lost":
-          await paymentService.handleDisputeResolved(payload, event);
+          await paymentService.handleDisputeResolved(webhookPayload, event);
           break;
 
         default:
           logger.info(
-            {
-              event: "webhook.unhandled",
-              RazorpayEvent: event,
-            },
-            "unhandled event",
+            { event: "webhook.unhandled", razorpayEvent: event },
+            "Unhandled Razorpay event recorded",
           );
       }
     } catch (err) {
-      // Log and alert but still return 200
-      // Returning 500 causes Razorpay to retry - creates duplicate processing risk
-      logger.error({ err, event, paymentId }, "webhook hanlder error");
-      Sentry.captureException(err);
+      logger.error(
+        { err, event, idempotencyKey: extracted.key },
+        "Webhook handler failed — logged and acknowledged with 200",
+      );
     }
 
-    return NextResponse.json({ received: true });
+    return NextResponse.json({ received: true }, { status: 200 });
   } catch (err) {
-    return handleError(err);
+    logger.error({ err }, "Unexpected top-level error in Razorpay webhook");
+    return NextResponse.json({ received: true }, { status: 200 });
   }
 }, "webhook.razorpay");
