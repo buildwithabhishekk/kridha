@@ -5,7 +5,7 @@
 
 import { use, useState } from "react";
 import Link from "next/link";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
   ArrowLeft,
@@ -16,13 +16,11 @@ import {
   Info,
   KeyRound,
   CreditCard,
-  Loader2,
   Copy,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { useLangStore } from "@/stores/langStore";
 import { Button } from "@/components/ui/Button";
-import { Input } from "@/components/ui/Input";
 import type { OrderStatus } from "@/types/dashboard";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -175,17 +173,13 @@ function StatusTimeline({ history }: { history: StatusHistoryEntry[] }) {
   );
 }
 
-function RefundRulesTooltip({
-  pickupDeadline,
-  advanceAmount,
-}: {
+function RefundRulesTooltip(_props: {
   pickupDeadline: string;
   advanceAmount: number;
 }) {
+  void _props;
   const { lang } = useLangStore();
   const [open, setOpen] = useState(false);
-  const h = (new Date(pickupDeadline).getTime() - Date.now()) / 3600000;
-  const tier = h > 24 ? "100% to buyer" : h > 2 ? "50%/50%" : "0% to buyer";
   return (
     <div className="relative inline-block">
       <button
@@ -648,7 +642,6 @@ export default function SellerOrderDetailPage({
   const [cancelOpen, setCancelOpen] = useState(false);
   const [payOpen, setPayOpen] = useState(false);
   const [otpOpen, setOtpOpen] = useState(false);
-  const [payLink, setPayLink] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   const {
@@ -657,7 +650,7 @@ export default function SellerOrderDetailPage({
     isError,
   } = useQuery<SubOrderDetail>({
     queryKey: ["order-detail-seller", id],
-    queryFn: () => api.get(`/orders/${id}`).then((r) => r.data.data.subOrder),
+    queryFn: () => api.get(`/orders/${id}`).then((r) => r.data.data),
     staleTime: 15_000,
     gcTime: 5 * 60_000,
     retry: 2,
@@ -699,7 +692,10 @@ export default function SellerOrderDetailPage({
     );
 
   const canCancel = ["PENDING", "CONFIRMED"].includes(order.status);
-  const canRequestPayment = order.status === "CONFIRMED";
+  const linkExpired =
+    order.status === "AWAITING_PAYMENT" &&
+    Boolean(order.paymentLinkExpiresAt && new Date(order.paymentLinkExpiresAt) <= new Date());
+  const canRequestPayment = order.status === "CONFIRMED" || linkExpired;
   const canVerifyOtp = order.status === "READY_FOR_OTP_VERIFICATION";
   const activePayLink =
     order.paymentLinkUrl &&
@@ -1000,8 +996,7 @@ export default function SellerOrderDetailPage({
         onClose={() => setPayOpen(false)}
         orderId={id}
         remainingAmount={order.remainingAmount}
-        onSuccess={(url) => {
-          setPayLink(url);
+        onSuccess={() => {
           setPayOpen(false);
           inv();
         }}

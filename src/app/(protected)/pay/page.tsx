@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { useLangStore } from "@/stores/langStore";
 import { Button } from "@/components/ui/Button";
+import { api } from "@/lib/api";
 
 // ── Razorpay types ────────────────────────────────────────────────────────────
 interface RzOptions {
@@ -36,9 +37,19 @@ interface RzOptions {
   }): void;
   modal: { ondismiss(): void; escape: boolean };
 }
+interface RzPaymentFailedResponse {
+  error?: {
+    description?: string;
+    code?: string;
+    reason?: string;
+  };
+}
 interface RzInstance {
   open(): void;
-  on(event: string, handler: (response: any) => void): void;
+  on(
+    event: "payment.failed",
+    handler: (response: RzPaymentFailedResponse) => void,
+  ): void;
 }
 declare global {
   interface Window {
@@ -55,7 +66,11 @@ function PayContent() {
   const advance = Number(params.get("advance") ?? "0");
   const razorpayOrderId = params.get("razorpayOrderId") ?? "";
 
-  const [scriptReady, setScriptReady] = useState(false);
+  const [scriptReady, setScriptReady] = useState(
+    () =>
+      typeof document !== "undefined" &&
+      Boolean(document.querySelector('script[src*="checkout.razorpay"]')),
+  );
   const [status, setStatus] = useState<
     "idle" | "loading" | "success" | "error"
   >("idle");
@@ -64,10 +79,7 @@ function PayContent() {
 
   // Load Razorpay checkout.js once
   useEffect(() => {
-    if (document.querySelector('script[src*="checkout.razorpay"]')) {
-      setScriptReady(true);
-      return;
-    }
+    if (scriptReady) return;
     const s = document.createElement("script");
     s.src = "https://checkout.razorpay.com/v1/checkout.js";
     s.async = true;
@@ -115,23 +127,39 @@ function PayContent() {
             : `Order advance #${orderId.slice(-6)}`,
         image: "/images/kridha_logo_nav.png",
         theme: { color: "#2A9D8F" },
-        handler: (response) => {
+        handler: async (response) => {
           setPaymentId(response.razorpay_payment_id);
-          setStatus("success");
-          setTimeout(() => router.push(`/profile/orders/`), 2000);
+          setStatus("loading");
+          try {
+            await api.post("/payments/verify", {
+              razorpayOrderId: response.razorpay_order_id,
+              razorpayPaymentId: response.razorpay_payment_id,
+              razorpaySignature: response.razorpay_signature,
+            });
+            setStatus("success");
+            setTimeout(() => router.push("/profile/orders"), 1500);
+          } catch {
+            // Webhook will still reconcile asynchronously if signature verification hit a transient error
+            setStatus("error");
+            setErrMsg(
+              lang === "hi"
+                ? "Payment सत्यापन में देरी हुई — कृपया Orders पेज पर status जांचें।"
+                : "Payment verification delayed — please check your Orders page.",
+            );
+          }
         },
         modal: {
           ondismiss: () => setStatus("idle"),
           escape: true,
         },
       });
-      (rzp as any).on("payment.failed", (res: any) => {
+      rzp.on("payment.failed", (res) => {
         console.error("Razorpay failure:", res);
         setStatus("error");
         setErrMsg(res.error?.description || "Payment failed");
       });
       rzp.open();
-    } catch(err) {
+    } catch {
       setStatus("error");
       setErrMsg(
         lang === "hi" ? "Payment open नहीं हुआ" : "Could not open payment",

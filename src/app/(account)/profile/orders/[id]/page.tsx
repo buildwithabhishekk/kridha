@@ -186,7 +186,8 @@ function RefundRulesTooltip({
 }) {
   const { lang } = useLangStore();
   const [open, setOpen] = useState(false);
-  const deadlineMs = new Date(pickupDeadline).getTime() - Date.now();
+  const [now] = useState(() => Date.now());
+  const deadlineMs = new Date(pickupDeadline).getTime() - now;
   const h = deadlineMs / 3600000;
   const tier = h > 24 ? "100%" : h > 2 ? "50%" : "0%";
 
@@ -434,7 +435,6 @@ function PayNowButton({
   const { lang } = useLangStore();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [timeLeft, setTimeLeft] = useState<number | null>(null);
 
   // Countdown from createdAt — pulled from order.createdAt
   // Parent passes this via prop instead
@@ -463,10 +463,27 @@ function PayNowButton({
         order_id: razorpayOrderId,
         name: "Kridha",
         description: `Advance for order ${orderId.slice(-6).toUpperCase()}`,
-        handler: () => {
-          // Payment captured — webhook will update status to CONFIRMED
-          // Poll via refetchInterval (already on query) — no manual action needed
-          onSuccess();
+        handler: async (response: {
+          razorpay_payment_id: string;
+          razorpay_order_id: string;
+          razorpay_signature: string;
+        }) => {
+          try {
+            await api.post("/payments/verify", {
+              razorpayOrderId: response.razorpay_order_id,
+              razorpayPaymentId: response.razorpay_payment_id,
+              razorpaySignature: response.razorpay_signature,
+            });
+            onSuccess();
+          } catch {
+            setError(
+              lang === "hi"
+                ? "Payment सत्यापन में समस्या — कृपया page refresh करें।"
+                : "Verification pending — please refresh in a moment.",
+            );
+          } finally {
+            setLoading(false);
+          }
         },
         modal: {
           ondismiss: () => setLoading(false),
