@@ -84,7 +84,7 @@ export async function POST(req: NextRequest) {
         },
       },
     });
-    if (!existing) throw ERR.ALREADY_SAVED;
+    if (existing) throw ERR.ALREADY_SAVED;
 
     const saved = await prisma.savedProduct.create({
       data: {

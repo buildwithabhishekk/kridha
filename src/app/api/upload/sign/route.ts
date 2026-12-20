@@ -1,6 +1,9 @@
-// src/app/api/upload/sign/route.ts
-// Returns signed Cloudinary params. File goes browser → Cloudinary directly.
-// API secret never leaves the server.
+/**
+ * POST /api/upload/sign
+ * Returns signed Cloudinary upload parameters scoped to the authenticated user's
+ * namespace (`kridha/<folder>/<userId>`) so ownership can be verified on delete
+ * even before a DB record (e.g., draft product image) is persisted.
+ */
 
 import { NextRequest, NextResponse } from "next/server";
 import { v2 as cloudinary } from "cloudinary";
@@ -13,33 +16,33 @@ cloudinary.config({
   api_secret: process.env.CLOUDINARY_API_SECRET,
 });
 
+const ALLOWED_FOLDERS = ["products", "profiles", "stores"] as const;
+
 export async function POST(req: NextRequest) {
   try {
-    await getUser(req); // must be logged in — no anonymous uploads
+    const user = await getUser(req);
     const { folder = "products" } = await req.json().catch(() => ({}));
-    const allowedFolders = ["products", "profiles", "stores"] as const;
-    const safeFolder = (allowedFolders as readonly string[]).includes(folder)
+    const safeFolder = (ALLOWED_FOLDERS as readonly string[]).includes(folder)
       ? folder
       : "products";
 
-    // FIX 1: was `timeStamp` (console.timeStamp ref) — must be `timestamp`
     const timestamp = Math.round(Date.now() / 1000);
-
-    // FIX 2: params object must use `timestamp` key matching the variable
-    const params = { timestamp, folder: `kridha/${safeFolder}` };
+    const scopedFolder = `kridha/${safeFolder}/${user.userId}`;
+    const params = { timestamp, folder: scopedFolder };
 
     const signature = cloudinary.utils.api_sign_request(
       params,
       process.env.CLOUDINARY_API_SECRET!,
     );
+
     return NextResponse.json({
       success: true,
       data: {
         signature,
-        timestamp, // FIX 3: was timestamp but params used timeStamp — now consistent
+        timestamp,
         cloudName: process.env.CLOUDINARY_CLOUD_NAME,
         apiKey: process.env.CLOUDINARY_API_KEY,
-        folder: `kridha/${safeFolder}`,
+        folder: scopedFolder,
       },
     });
   } catch (err) {
