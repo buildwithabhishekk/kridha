@@ -1,4 +1,4 @@
-import { calcUnitPrice, applyDeal } from '@/lib/pricing';
+import { applyDeal } from '@/lib/pricing';
 import type { PriceTier, Deal } from '@/types/dashboard';
 
 interface PriceTierDisplayProps {

@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useCallback } from 'react';
 import { useForm, useFieldArray } from 'react-hook-form';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -114,7 +114,6 @@ export function EditProductModal({ open, onClose, product, onSave }: Props) {
         register,
         handleSubmit,
         control,
-        reset,
         formState: { errors, isSubmitting, isDirty },
     } = useForm<FormValues>({
         resolver: zodResolver(UpdateProductSchema),
@@ -138,34 +137,7 @@ export function EditProductModal({ open, onClose, product, onSave }: Props) {
 
     const { fields, append, remove } = useFieldArray({ control, name: 'priceTiers' });
 
-    // Sync form when product prop changes (e.g. different product opened)
-    useEffect(() => {
-        reset({
-            nameEn: product.nameEn,
-            nameHi: product.nameHi ?? '',
-            description: product.description ?? '',
-            category: product.category as ProductCategory,
-            unit: product.unit as ProductUnit,
-            unitIncrement: product.unitIncrement,
-            isBranded: product.isBranded,
-            available: product.available,
-            minOrderQty: product.minOrderQuantity,
-            maxOrderQty: product.maxOrderQuantity ?? undefined,
-            priceTiers: product.priceTiers.map(t => ({
-                minQty: t.minQty,
-                pricePerUnit: t.pricePerUnit,
-            })),
-        });
-        setImages(
-            (product.imageUrls ?? []).map(url => ({
-                url,
-                publicId: urlToPublicId(url),
-                blurHash: undefined,
-            }))
-        );
-        setSubmitErr(null);
-        setUploadErr(null);
-    }, [product, reset]);
+    // Remounted via `key={editingProduct.id}` by parent when switching products.
 
     const handleFileChange = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
         const files = Array.from(e.target.files ?? []);
@@ -206,7 +178,7 @@ export function EditProductModal({ open, onClose, product, onSave }: Props) {
             });
             onSave();
             onClose();
-        } catch (err) {
+        } catch {
             setSubmitErr(lang === 'hi' ? 'Update नहीं हुआ — retry करें' : 'Update failed — please retry');
         }
     }

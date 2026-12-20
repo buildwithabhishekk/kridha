@@ -210,6 +210,7 @@ export default function SellerProductsPage() {
       />
       {editingProduct && (
         <EditProductModal
+          key={editingProduct.id}
           open={true}
           product={editingProduct}
           onClose={() => setEditingProduct(null)}

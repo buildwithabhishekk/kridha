@@ -15,12 +15,8 @@ import {
   Trash2,
   ShoppingCart,
   Tag,
-  MapPin,
-  Star,
   Package2,
-  X,
   ArrowUpDown,
-  ChevronDown,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { useLangStore } from "@/stores/langStore";
@@ -31,7 +27,7 @@ import type { SavedProduct, SaveType } from "@/types/dashboard";
 function RemoveModal({
   open,
   onClose,
-  savedId,
+  savedId: _savedId,
   productName,
   onConfirm,
   loading,
@@ -43,6 +39,7 @@ function RemoveModal({
   onConfirm: () => void;
   loading: boolean;
 }) {
+  void _savedId;
   const { lang } = useLangStore();
   return (
     <Dialog.Root

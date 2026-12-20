@@ -16,7 +16,6 @@ type Props = {
 export default function SellerOrderRow({
     order,
     onRequestPayment,
-    onVerifyOtp,
     onRefetch,
 }: Props) {
     const [loading, setLoading] = useState(false);

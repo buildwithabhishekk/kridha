@@ -40,29 +40,7 @@ interface Product {
     sellerRating: number;
   };
 }
-interface Page {
-  products: Product[];
-  meta: { page: number; limit: number; total: number; hasMore: boolean };
-}
-
 // ── Constants ─────────────────────────────────────────────────────────────
-const CATEGORIES = [
-  { v: "GRAINS", en: "Grains", hi: "अनाज" },
-  { v: "DAIRY", en: "Dairy", hi: "डेयरी" },
-  { v: "OIL", en: "Oil", hi: "तेल" },
-  { v: "SPICES", en: "Spices", hi: "मसाले" },
-  { v: "VEGETABLES", en: "Vegetables", hi: "सब्जियां" },
-  { v: "FRUITS", en: "Fruits", hi: "फल" },
-  { v: "PULSES", en: "Pulses", hi: "दालें" },
-  { v: "FLOUR", en: "Flour", hi: "आटा" },
-  { v: "BEVERAGES", en: "Beverages", hi: "पेय" },
-  { v: "OTHER", en: "Other", hi: "अन्य" },
-];
-const SORT_OPTIONS = [
-  { v: "distance", en: "Nearest first", hi: "नज़दीक पहले" },
-  { v: "price_asc", en: "Price: Low → High", hi: "कम कीमत पहले" },
-  { v: "price_desc", en: "Price: High → Low", hi: "ज्यादा कीमत पहले" },
-];
 const CAT_EMOJI: Record<string, string> = {
   GRAINS: "🌾",
   DAIRY: "🥛",

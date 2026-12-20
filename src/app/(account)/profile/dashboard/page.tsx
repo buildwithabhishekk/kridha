@@ -2,8 +2,8 @@
 import { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
-import { useForm } from "react-hook-form";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useForm, useWatch } from "react-hook-form";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
   Pencil,
@@ -318,7 +318,7 @@ function EditProfileModal({
   const {
     register,
     handleSubmit,
-    watch,
+    control,
     setValue,
     formState: { errors },
   } = useForm<ProfileForm>({
@@ -332,7 +332,7 @@ function EditProfileModal({
       preferredLang: user.preferredLang,
     },
   });
-  const currentLang = watch("preferredLang");
+  const currentLang = useWatch({ control, name: "preferredLang" });
   async function onSubmit(data: ProfileForm) {
     setSaving(true);
     setErr("");

@@ -13,7 +13,6 @@ import {
   CK,
   TTL,
 } from "@/lib/redis";
-import { releaseAllExpiredPendingOrders } from "@/lib/expiry";
 
 // ---------------------------------------------------------------------------
 // Typed result of the raw PostGIS query

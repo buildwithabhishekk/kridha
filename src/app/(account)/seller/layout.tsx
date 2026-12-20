@@ -4,16 +4,12 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  Home,
   Box,
   ShoppingCart,
   User,
   Bell,
   BadgePercent,
   ClipboardClock,
-  ChartLine,
-  Settings,
-  LogOut,
   ListCollapse,
 } from "lucide-react";
 import { AuthGuard } from "@/components/layout/AuthGuard";
@@ -39,8 +35,6 @@ const sellerNav = [
 
 const accountNav = [
   { href: "/seller/notifications", label: "Notifications", icon: Bell },
-  { href: "/seller/analytics", label: "Analytics", icon: ChartLine },
-  { href: "/seller/settings", label: "Settings", icon: Settings },
 ];
 
 const bottomTabs = [

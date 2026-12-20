@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Copy, Check } from "lucide-react";
 
 interface Props {
@@ -18,6 +18,13 @@ export default function PaymentLinkButton({
 }: Props) {
     const [loading, setLoading] = useState(false);
     const [copied, setCopied] = useState(false);
+    const [now, setNow] = useState(() => Date.now());
+
+    useEffect(() => {
+        if (!paymentLinkExpiresAt) return;
+        const id = window.setInterval(() => setNow(Date.now()), 30_000);
+        return () => window.clearInterval(id);
+    }, [paymentLinkExpiresAt]);
 
     async function requestPayment() {
         try {
@@ -53,7 +60,7 @@ export default function PaymentLinkButton({
 
     const expired =
         paymentLinkExpiresAt &&
-        new Date(paymentLinkExpiresAt).getTime() < Date.now();
+        new Date(paymentLinkExpiresAt).getTime() < now;
 
     return (
         <div className="bg-orange-50 dark:bg-orange-950/30 border border-orange-200 dark:border-orange-800 p-4 rounded-card">

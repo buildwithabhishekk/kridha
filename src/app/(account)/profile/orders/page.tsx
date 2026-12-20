@@ -9,7 +9,6 @@ import {
   Package,
   Filter,
   ArrowUpDown,
-  MapPin,
   Clock,
   ChevronRight,
 } from "lucide-react";

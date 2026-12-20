@@ -1,33 +1,42 @@
-  import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback } from "react";
 
-  interface FetchState<T> {
-      data: T;
-      loading: boolean;
-      error: string | null;
-      refetch: () => void;
-      isStale: boolean;
-  }
+interface FetchState<T> {
+  data: T;
+  loading: boolean;
+  error: string | null;
+  refetch: () => void;
+  isStale: boolean;
+}
 
-  function useFetch<T>(
-    url: string,
-    fallback: T,
-    options?: { skip?: boolean },
-  ): FetchState<T> {
-    const [data, setData] = useState<T>(fallback);
-    const [loading, setLoading] = useState(false);
-    const [error, setError] = useState<string | null>(null);
-    const [tick, setTick] = useState(0);
-    const [isStale, setIsStale] = useState(false);
+function useFetch<T>(
+  url: string,
+  fallback: T,
+  options?: { skip?: boolean },
+): FetchState<T> {
+  const [tick, setTick] = useState(0);
+  const currentKey = options?.skip ? null : `${url}::${tick}`;
 
-    const fetchData = useCallback(async () => {
-      if (options?.skip) return;
+  const [result, setResult] = useState<{
+    key: string | null;
+    data: T;
+    error: string | null;
+    isStale: boolean;
+  }>({
+    key: null,
+    data: fallback,
+    error: null,
+    isStale: false,
+  });
 
-      setLoading(true);
-      setError(null);
+  useEffect(() => {
+    if (!currentKey) return;
+    const controller = new AbortController();
 
+    const run = async () => {
       try {
         const response = await fetch(url, {
           credentials: "include",
+          signal: controller.signal,
         });
 
         if (!response.ok) {
@@ -35,24 +44,36 @@
         }
 
         const json = await response.json();
-
-        setData(json.data); // strict
-        setIsStale(false);
+        setResult({
+          key: currentKey,
+          data: json.data as T,
+          error: null,
+          isStale: false,
+        });
       } catch (err) {
-        setError(err instanceof Error ? err.message : "An error occurred");
-        setIsStale(true);
-      } finally {
-        setLoading(false);
+        if (err instanceof Error && err.name === "AbortError") return;
+        setResult((prev) => ({
+          key: currentKey,
+          data: prev.data,
+          error: err instanceof Error ? err.message : "An error occurred",
+          isStale: true,
+        }));
       }
-    }, [url, options?.skip]);
+    };
 
-    useEffect(() => {
-      fetchData();
-    }, [fetchData, tick]);
+    void run();
+    return () => controller.abort();
+  }, [url, currentKey]);
 
-    const refetch = () => setTick((prev) => prev + 1);
+  const refetch = useCallback(() => setTick((prev) => prev + 1), []);
 
-    return { data, loading, error, refetch, isStale };
-  }
+  return {
+    data: result.data,
+    loading: currentKey !== null && result.key !== currentKey,
+    error: result.error,
+    refetch,
+    isStale: result.isStale,
+  };
+}
 
-  export { useFetch };
+export { useFetch };

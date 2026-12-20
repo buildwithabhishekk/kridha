@@ -4,19 +4,15 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  Home,
   Box,
   ShoppingCart,
   User,
   Bell,
-  ChartLine,
-  Settings,
   ListCollapse,
   Search,
   Heart,
 } from "lucide-react";
 import { AuthGuard } from "@/components/layout/AuthGuard";
-import { useAuth } from "@/hooks/useAuth";
 import { ThemeToggle } from "@/components/shared/ThemeToggle";
 import { LanguageToggle } from "@/components/shared/LanguageToggle";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -35,8 +31,6 @@ const buyerNav = [
 
 const accountNav = [
   { href: "/profile/notifications", label: "Notifications", icon: Bell },
-  { href: "/profile/analytics", label: "Analytics", icon: ChartLine },
-  { href: "/profile/settings", label: "Settings", icon: Settings },
 ];
 
 const bottomTabs = [
@@ -53,7 +47,6 @@ export default function AccountLayout({
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
-  const { isSeller } = useAuth();
 
   const renderNav = (items: typeof buyerNav) =>
     items.map((item) => {

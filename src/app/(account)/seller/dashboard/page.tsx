@@ -1206,7 +1206,7 @@ export default function SellerDashboardPage() {
               icon: <Package className="w-4 h-4" />,
             },
             {
-              href: "/seller/pickup-windows",
+              href: "/seller/pickupWindows",
               label: "Pickup Windows",
               icon: <Clock className="w-4 h-4" />,
             },

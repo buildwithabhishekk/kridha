@@ -11,7 +11,6 @@ import { Button } from '@/components/ui/Button';
 import Image from 'next/image';
 import { AddProductBaseSchema } from '@/schemas';
 import { ProductCategory, ProductUnit } from '@prisma/client';
-import { useLangStore } from '@/stores/langStore';
 import { useGeolocation } from '@/hooks/useGeolocation';
 import { api } from '@/lib/api';
 import { encode } from "blurhash";
@@ -112,7 +111,6 @@ function StepDots({ current, total }: { current: number; total: number }) {
 
 // ─────────────────────────────────────────────────────────────────────────────
 export function AddProductModal({ open, onClose, onSave }: Props) {
-    const { lang } = useLangStore();
     const { lat, lng } = useGeolocation();
     const t = useTranslations("addProductModal")
 
@@ -177,7 +175,7 @@ export function AddProductModal({ open, onClose, onSave }: Props) {
             setUploading(false);
             e.target.value = ''; // reset input so same file can be re-selected after error
         }
-    }, [images.length, lang]);
+    }, [images.length, t]);
 
     // ── Remove image — deletes from Cloudinary too ────────────────────────────
     async function removeImage(index: number) {
@@ -208,7 +206,7 @@ export function AddProductModal({ open, onClose, onSave }: Props) {
                 onSave();
                 handleClose();
             }
-        } catch (err) {
+        } catch {
             setSubmitErr(`${t("submit_error")}`);
         }
     }

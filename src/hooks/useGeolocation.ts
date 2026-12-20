@@ -1,7 +1,12 @@
+/**
+ * Browser geolocation hook with automatic Gorakhpur fallback on permission denial or timeout.
+ */
+
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 
+// Geolocation state exposed to buyer discovery screens.
 interface GeoState {
   lat: number | null;
   lng: number | null;
@@ -13,42 +18,73 @@ interface GeoState {
 export const GORAKHPUR_FALLBACK = { lat: 26.713254, lng: 83.330011 };
 
 export function useGeolocation(): GeoState {
-  const [state, setState] = useState<GeoState>({
+  const [attempt, setAttempt] = useState(0);
+  const [coords, setCoords] = useState<{
+    resolvedAttempt: number;
+    lat: number | null;
+    lng: number | null;
+    error: string | null;
+  }>({
+    resolvedAttempt: -1,
     lat: null,
     lng: null,
     error: null,
-    loading: true,
-    retry: () => {},
   });
 
-  const getPosition = () => {
-    setState((prev) => ({ ...prev, loading: true, error: null }));
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        setState({
-          lat: position.coords.latitude,
-          lng: position.coords.longitude,
-          error: null,
-          loading: false,
-          retry: getPosition,
-        });
-      },
-      (error) => {
-        setState({
+  useEffect(() => {
+    let active = true;
+
+    if (typeof navigator === "undefined" || !navigator.geolocation) {
+      queueMicrotask(() => {
+        if (!active) return;
+        setCoords({
+          resolvedAttempt: attempt,
           lat: GORAKHPUR_FALLBACK.lat,
           lng: GORAKHPUR_FALLBACK.lng,
           error: "Location नहीं मिली — manual select करें",
-          loading: false,
-          retry: getPosition,
+        });
+      });
+      return () => {
+        active = false;
+      };
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        if (!active) return;
+        setCoords({
+          resolvedAttempt: attempt,
+          lat: position.coords.latitude,
+          lng: position.coords.longitude,
+          error: null,
         });
       },
-      { timeout: 10000, maximumAge: 300000, enableHighAccuracy: false },
+      () => {
+        if (!active) return;
+        setCoords({
+          resolvedAttempt: attempt,
+          lat: GORAKHPUR_FALLBACK.lat,
+          lng: GORAKHPUR_FALLBACK.lng,
+          error: "Location नहीं मिली — manual select करें",
+        });
+      },
+      { timeout: 10_000, maximumAge: 300_000, enableHighAccuracy: false },
     );
-  };
 
-  useEffect(() => {
-    getPosition();
+    return () => {
+      active = false;
+    };
+  }, [attempt]);
+
+  const retry = useCallback(() => {
+    setAttempt((prev) => prev + 1);
   }, []);
 
-  return state;
+  return {
+    lat: coords.lat,
+    lng: coords.lng,
+    error: coords.error,
+    loading: coords.resolvedAttempt !== attempt,
+    retry,
+  };
 }

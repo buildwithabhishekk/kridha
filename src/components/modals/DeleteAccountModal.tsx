@@ -4,7 +4,6 @@ import { useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { AlertTriangle, X } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
-import { Input } from '@/components/ui/Input';
 import { api } from '@/lib/api';
 import { useLangStore } from '@/stores/langStore';
 

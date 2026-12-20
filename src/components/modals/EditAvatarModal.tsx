@@ -2,6 +2,7 @@
 
 import * as Dialog from "@radix-ui/react-dialog";
 import { useState } from "react";
+import Image from "next/image";
 
 interface Props {
     open: boolean;
@@ -77,9 +78,13 @@ export default function EditAvatarModal({
     return (
         <Dialog.Root open={open} onOpenChange={onClose}>
             <Dialog.Content className="p-6 bg-surface rounded-modal text-center">
-                <img
+                <Image
                     src={preview || "/profile-default.png"}
-                    className="w-24 h-24 rounded-full mx-auto"
+                    alt="Profile avatar preview"
+                    width={96}
+                    height={96}
+                    unoptimized
+                    className="w-24 h-24 rounded-full mx-auto object-cover"
                 />
 
                 <input

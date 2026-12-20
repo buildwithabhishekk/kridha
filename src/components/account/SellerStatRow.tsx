@@ -1,9 +1,8 @@
 import { Product, SellerProfile, SubOrder } from "@/types/dashboard";
-import { ShoppingBag, IndianRupee, Star, ShieldCheck } from "lucide-react";
+import { ShoppingBag } from "lucide-react";
 
 export function SellerStatRow({
     orders,
-    products,
     profile,
 }: {
     orders: SubOrder[];

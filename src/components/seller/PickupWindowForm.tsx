@@ -1,6 +1,6 @@
 "use client";
 
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 
@@ -40,14 +40,14 @@ export default function PickupWindowForm({
     const {
         register,
         handleSubmit,
+        control,
         setValue,
-        watch,
     } = useForm<FormData>({
         resolver: zodResolver(schema),
         defaultValues: window,
     });
 
-    const days = watch("daysActive") || [];
+    const days = useWatch({ control, name: "daysActive" }) ?? [];
 
     function toggleDay(day: Day) {
         const next = days.includes(day)
