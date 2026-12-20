@@ -1,18 +1,17 @@
 import { sellerRepo } from "@/repo/seller.repo";
 import { EditSellerProfileInput } from "@/schemas";
-import { use } from "react";
 
 export const sellerService = {
   async getSellerProfile(userId: string) {
-    return await sellerRepo.getSellerProfile(userId);
+    return sellerRepo.getSellerProfile(userId);
   },
 
   async findSeller(userId: string) {
-    return await sellerRepo.findSellerProfile(userId);
+    return sellerRepo.findSellerProfile(userId);
   },
 
   async checkConflict(userId: string, newStoreName: string, newStreet: string) {
-    return await sellerRepo.checkConflict(userId, newStoreName, newStreet);
+    return sellerRepo.checkConflict(userId, newStoreName, newStreet);
   },
 
   async checkValidChange(userId: string) {
@@ -27,10 +26,10 @@ export const sellerService = {
   },
 
   async updateSellerProfile(userId: string, body: EditSellerProfileInput) {
-    return await sellerRepo.updateSeller(userId, body);
+    return sellerRepo.updateSeller(userId, body);
   },
 
   async getSellerStoreImages(userId: string) {
-    return await sellerRepo.findSellerStoreImages(userId);
+    return sellerRepo.findSellerStoreImages(userId);
   },
 };

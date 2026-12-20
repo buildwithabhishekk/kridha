@@ -1,12 +1,18 @@
+/**
+ * DELETE /api/sellers/profile/images/[publicId]
+ * Removes an owned store image from `SellerProfile.storeImages` and deletes it from Cloudinary.
+ * Allows deleting down to 0 store images (does not enforce AddStoreImagesSchema.min(1)).
+ */
+
 import { NextRequest, NextResponse } from "next/server";
 import { handleError } from "@/lib/handleError";
 import { requireRole } from "@/lib/get-user";
 import { prisma } from "@/lib/db";
 import { ERR } from "@/lib/errors";
-import { Role } from "@prisma/client";
+import { Role, Prisma } from "@prisma/client";
 import { v2 as cloudinary } from "cloudinary";
-import { Prisma } from "@prisma/client";
-import { AddStoreImagesSchema } from "@/schemas";
+import { cacheInvalidate } from "@/lib/redis";
+import { logger } from "@/lib/logger";
 
 cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
@@ -26,6 +32,8 @@ export async function DELETE(req: NextRequest, { params }: ImageParams) {
     const { publicId: encoded } = await params;
     const publicId = decodeURIComponent(encoded);
 
+    let deletedFromProfile = false;
+
     await prisma.$transaction(async (tx) => {
       const profile = await tx.sellerProfile.findUnique({
         where: { userId: user.userId },
@@ -34,20 +42,15 @@ export async function DELETE(req: NextRequest, { params }: ImageParams) {
 
       if (!profile) throw ERR.NOT_FOUND("SellerProfile");
 
-      const raw = profile.storeImages;
-
-      const current: StoreImage[] = Array.isArray(raw)
-        ? (raw as unknown as StoreImage[])
+      const current: StoreImage[] = Array.isArray(profile.storeImages)
+        ? (profile.storeImages as unknown as StoreImage[])
         : [];
 
-      // optional: make delete idempotent
       const exists = current.some((img) => img.publicId === publicId);
       if (!exists) return;
 
       const filtered = current.filter((img) => img.publicId !== publicId);
-      AddStoreImagesSchema.parse({
-        images: filtered,
-      });
+      deletedFromProfile = true;
 
       await tx.sellerProfile.update({
         where: { userId: user.userId },
@@ -57,9 +60,14 @@ export async function DELETE(req: NextRequest, { params }: ImageParams) {
       });
     });
 
-    cloudinary.uploader
-      .destroy(publicId)
-      .catch((e) => console.error("[CLOUDINARY] delete failed:", publicId, e));
+    if (deletedFromProfile) {
+      await cacheInvalidate.seller(user.userId);
+      try {
+        await cloudinary.uploader.destroy(publicId);
+      } catch (err) {
+        logger.warn({ err, publicId }, "Cloudinary store image destroy failed");
+      }
+    }
 
     return NextResponse.json({ success: true, message: "Image removed." });
   } catch (err) {

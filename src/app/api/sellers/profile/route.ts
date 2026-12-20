@@ -1,6 +1,12 @@
-// accountNumber masked to last 4 digits in all GET responses (INV-17).
-// PATCH checks storeName+street uniqueness before updating.
-// ─────────────────────────────────────────────────────────────────────────────
+/**
+ * GET / PATCH /api/sellers/profile
+ *
+ * Security invariants:
+ * - Decrypts AES-256-GCM bank/KYC columns for the owning seller and masks `accountNumber`
+ *   to the last 4 digits in all seller responses (INV-17).
+ * - Modifying KYC or bank fields is blocked (409) while active orders or payouts exist,
+ *   and always resets `kycStatus`, `profileStatus`, and `bankVerified` for admin re-review.
+ */
 
 import { NextRequest, NextResponse } from "next/server";
 import { handleError } from "@/lib/handleError";
@@ -9,10 +15,28 @@ import { EditSellerProfileSchema } from "@/schemas";
 import { ERR } from "@/lib/errors";
 import { Role } from "@prisma/client";
 import { sellerService } from "@/services/seller.service";
+import { cacheInvalidate } from "@/lib/redis";
+import { decryptField, maskAccountNumber } from "@/lib/crypto";
 
-function maskAccount(n: string | null | undefined): string | null {
-  if (!n) return null;
-  return "****" + n.slice(-4);
+/**
+ * Formats a persisted SellerProfile row for seller-facing API responses,
+ * decrypting allowed fields and masking the bank account number.
+ */
+function formatSellerForOwner<
+  T extends {
+    accountNumber: string | null;
+    panNumber: string | null;
+    gstNumber: string | null;
+    ifscCode: string | null;
+  },
+>(profile: T): T {
+  return {
+    ...profile,
+    accountNumber: maskAccountNumber(profile.accountNumber),
+    panNumber: decryptField(profile.panNumber),
+    gstNumber: decryptField(profile.gstNumber),
+    ifscCode: decryptField(profile.ifscCode),
+  };
 }
 
 export async function GET(req: NextRequest) {
@@ -23,10 +47,7 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      data: {
-        ...profile,
-        accountNumber: maskAccount(profile.accountNumber),
-      },
+      data: formatSellerForOwner(profile),
     });
   } catch (err) {
     return handleError(err);
@@ -51,21 +72,35 @@ export async function PATCH(req: NextRequest) {
       if (conflict) throw ERR.STORE_EXISTS;
     }
 
-    if (body.businessType || body.gstNumber || body.panNumber || body.accountHolderName || body.accountNumber || body.bankName || body.ifscCode) {
+    const isCriticalChange = Boolean(
+      body.businessType ||
+        body.gstNumber ||
+        body.panNumber ||
+        body.accountHolderName ||
+        body.accountNumber ||
+        body.bankName ||
+        body.ifscCode,
+    );
+
+    let updated;
+    if (isCriticalChange) {
       const valid = await sellerService.checkValidChange(user.userId);
-      if (valid) {
-        const updated = await sellerService.updateSellerCriticalDetails(user.userId, body);
+      if (!valid) {
+        throw ERR.ACCOUNT_HAS_ACTIVE_ORDERS;
       }
+      updated = await sellerService.updateSellerCriticalDetails(
+        user.userId,
+        body,
+      );
+    } else {
+      updated = await sellerService.updateSellerProfile(user.userId, body);
     }
 
-    const updated = await sellerService.updateSellerProfile(user.userId, body);
+    await cacheInvalidate.seller(user.userId);
 
     return NextResponse.json({
       success: true,
-      data: {
-        ...updated,
-        accountNumber: maskAccount(updated.accountNumber),
-      },
+      data: formatSellerForOwner(updated),
     });
   } catch (err) {
     return handleError(err);
