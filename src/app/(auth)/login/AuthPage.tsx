@@ -21,14 +21,25 @@ function safeRedirect(raw: string | null, fallback = '/profile/dashboard'): stri
     return raw.startsWith('/') && !raw.startsWith('//') && !raw.startsWith('/\\') ? raw : fallback;
 }
 
-export default function AuthPage() {
+interface AuthPageProps {
+    defaultTab?: 'login' | 'signup';
+}
+
+export default function AuthPage({ defaultTab = 'login' }: AuthPageProps) {
     const t = useTranslations('auth');
     const tError = useTranslations('errors');
     const router = useRouter();
     const searchParams = useSearchParams();
     const qc = useQueryClient();
 
-    const [activeTab, setActiveTab] = useState<'login' | 'signup'>('login');
+    const initialTab: 'login' | 'signup' =
+        searchParams.get('tab') === 'signup'
+            ? 'signup'
+            : searchParams.get('tab') === 'login'
+                ? 'login'
+                : defaultTab;
+
+    const [activeTab, setActiveTab] = useState<'login' | 'signup'>(initialTab);
     const [loading, setLoading] = useState(false);
     const [formError, setFormError] = useState<string | null>(null);
 
@@ -46,7 +57,11 @@ export default function AuthPage() {
 
     // FIX: decode redirect URL and clamp to safe same-origin paths only.
     // Never redirect to an external URL — prevents open-redirect attacks.
-    const redirectUrl = safeRedirect(searchParams.get('redirect'));
+    const defaultRedirect =
+        searchParams.get('role') === 'seller'
+            ? '/seller-registration'
+            : '/profile/dashboard';
+    const redirectUrl = safeRedirect(searchParams.get('redirect'), defaultRedirect);
 
     // ── Login ─────────────────────────────────────────────────────────────────
     async function handleLogin(values: LoginInput) {

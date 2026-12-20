@@ -3,9 +3,9 @@
  *
  * Design invariants:
  * - Uses one canonical TanStack Query key (`AUTH_QUERY_KEY = ["auth", "me"]`) shared across
- *   `Navbar`, `AuthGuard`, `RoleGuard`, `AuthPage`, and `LogoutButton`.
- * - Fetches via `api` (Axios) so expired 15m access cookies automatically refresh once via
- *   the single-flight interceptor before settling as `null` (logged out).
+ *   `Navbar`, `HeroSection`, `AuthGuard`, `RoleGuard`, `AuthPage`, and `LogoutButton`.
+ * - `loading` is bound strictly to `isPending` so any error/timeout still resolves cleanly
+ *   (`loading: false`, `isLoggedIn: false`) instead of hiding UI controls indefinitely.
  */
 
 "use client";
@@ -35,7 +35,7 @@ export function useAuth() {
         if (e.response?.status === 401 || e.response?.status === 404) {
           return null;
         }
-        throw err;
+        return null;
       }
     },
     staleTime: 5 * 60 * 1000,
@@ -44,8 +44,7 @@ export function useAuth() {
     refetchOnMount: true,
   });
 
-  const isResolved = user !== undefined;
-  const isLoggedIn = user !== null && isResolved;
+  const isLoggedIn = Boolean(user);
   const isSeller = user?.roles?.includes("SELLER") ?? false;
   const isAdmin = user?.roles?.includes("ADMIN") ?? false;
 
@@ -54,7 +53,7 @@ export function useAuth() {
     isLoggedIn,
     isSeller,
     isAdmin,
-    loading: isPending || !isResolved,
+    loading: isPending,
     refetch,
   };
 }

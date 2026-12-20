@@ -28,10 +28,19 @@ let _localRedis: RedisClientType | null = null;
 if (isLocal && !isUpstash) {
   _localRedis = createClient({
     url: process.env.REDIS_URL,
+    socket: {
+      connectTimeout: 1_000,
+      reconnectStrategy: false,
+    },
   }) as RedisClientType;
+
+  _localRedis.on("error", () => {
+    // Prevent unhandled EventEmitter crashes when local Docker Redis is stopped
+  });
 
   _localRedis.connect().catch((err) => {
     logger.warn({ err }, "Local Redis unavailable — cache disabled in dev");
+    _localRedis = null;
   });
 }
 
@@ -41,7 +50,7 @@ export async function redisPing(): Promise<string> {
     await upstash.ping();
     return "PONG";
   }
-  if (_localRedis) {
+  if (_localRedis?.isReady) {
     return _localRedis.ping();
   }
   throw new Error("No Redis configured");
@@ -113,7 +122,7 @@ const CACHE_NULL_SENTINEL = "__KRIDHA_NULL__";
 export async function cacheGet<T>(key: string): Promise<T | null> {
   try {
     if (upstash) return await upstash.get<T>(key);
-    if (_localRedis) {
+    if (_localRedis?.isReady) {
       const raw = await _localRedis.get(key);
       if (!raw) return null;
       return JSON.parse(raw) as T;
@@ -135,7 +144,7 @@ export async function cacheSet(
       await upstash.set(key, value, { ex: ttlSeconds });
       return;
     }
-    if (_localRedis) {
+    if (_localRedis?.isReady) {
       await _localRedis.setEx(key, ttlSeconds, JSON.stringify(value));
       return;
     }
@@ -151,7 +160,7 @@ export async function cacheDel(...keys: string[]): Promise<void> {
       await upstash.del(...keys);
       return;
     }
-    if (_localRedis) {
+    if (_localRedis?.isReady) {
       await _localRedis.del(keys);
       return;
     }
@@ -178,7 +187,7 @@ export async function cacheDelPattern(pattern: string): Promise<void> {
       } while (cursor !== 0);
       return;
     }
-    if (_localRedis) {
+    if (_localRedis?.isReady) {
       const keys = await _localRedis.keys(pattern);
       if (keys.length > 0) await _localRedis.del(keys);
       return;

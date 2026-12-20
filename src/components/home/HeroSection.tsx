@@ -7,7 +7,7 @@ import { useLogin } from '@/hooks/useLogin';
 
 export function HeroSection() {
     const t = useTranslations('hero');
-    const { loading, isLoggedIn } = useLogin();
+    const { isLoggedIn } = useLogin();
 
     return (
         <section className="relative bg-hero-pattern dark:bg-gradient-to-b dark:from-gray-900 dark:to-gray-800 py-16 lg:py-24">
@@ -36,30 +36,20 @@ export function HeroSection() {
                             {t('subheadline')}
                         </p>
 
-                        {/* CTAs */}
+                        {/* CTAs — visible immediately; upgrades second CTA to Dashboard when logged in */}
                         <div className="flex flex-col sm:flex-row gap-4 mb-8">
-                            {!loading && (
-                                isLoggedIn ? (
-                                    <>
-                                        <Button variant="primary" size="lg" asChild>
-                                            <Link href="/products">{t('cta_buyer')}</Link>
-                                        </Button>
+                            <Button variant="primary" size="lg" asChild>
+                                <Link href="/products">{t('cta_buyer')}</Link>
+                            </Button>
 
-                                        <Button variant="outline" size="lg" asChild>
-                                            <Link href="/profile/dashboard">Go to Dashboard</Link>
-                                        </Button>
-                                    </>
-                                ) : (
-                                        <>
-                                            <Button variant="primary" size="lg" asChild>
-                                                <Link href="/products">{t('cta_buyer')}</Link>
-                                            </Button>
-
-                                            <Button variant="outline" size="lg" asChild>
-                                                <Link href="/seller-registration">{t('cta_seller')}</Link>
-                                            </Button>
-                                        </>
-                                )
+                            {isLoggedIn ? (
+                                <Button variant="outline" size="lg" asChild>
+                                    <Link href="/profile/dashboard">Go to Dashboard</Link>
+                                </Button>
+                            ) : (
+                                <Button variant="outline" size="lg" asChild>
+                                    <Link href="/signup?role=seller">{t('cta_seller')}</Link>
+                                </Button>
                             )}
                         </div>
 

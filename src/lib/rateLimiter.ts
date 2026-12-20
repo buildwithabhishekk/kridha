@@ -86,6 +86,10 @@ async function getLocalRedisClient(): Promise<LocalRedisClient | null> {
       try {
         const client = createClient({
           url: process.env.REDIS_URL ?? "redis://localhost:6379",
+          socket: {
+            connectTimeout: 1_000,
+            reconnectStrategy: false,
+          },
         });
         client.on("error", () => {
           // Handled via fail-open below; prevent unhandled EventEmitter crash
@@ -121,7 +125,7 @@ class LocalRateLimit implements RateLimiterHandle {
    */
   async limit(key: string): Promise<RateLimitResult> {
     const client = await getLocalRedisClient();
-    if (!client) {
+    if (!client || !client.isReady) {
       return { success: true, remaining: this.maxRequests };
     }
 

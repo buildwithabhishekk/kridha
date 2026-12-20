@@ -697,7 +697,7 @@ export default function BuyerProfilePage() {
               Edit
             </button>
             <Link
-              href="/notifications"
+              href="/profile/notifications"
               className="relative p-2.5 rounded-xl border border-border-DEFAULT dark:border-border-dark hover:border-kridha-primary hover:bg-kridha-secondary dark:hover:bg-kridha-primary/10 transition-all"
             >
               <Bell className="w-5 h-5 text-[var(--color-text)]" />
@@ -717,19 +717,19 @@ export default function BuyerProfilePage() {
           icon={<Package className="w-4 h-4" />}
           label={lang === "hi" ? "Orders" : "Orders"}
           value={ordersData?.meta?.total ?? 0}
-          href="/orders"
+          href="/profile/orders"
         />
         <StatCard
           icon={<Heart className="w-4 h-4" />}
           label={lang === "hi" ? "Favourites" : "Favourites"}
           value={savedData?.meta?.total ?? 0}
-          href="/saved?type=FAVOURITE"
+          href="/profile/favorites?type=FAVOURITE"
         />
         <StatCard
           icon={<BookmarkIcon className="w-4 h-4" />}
           label={lang === "hi" ? "Saved" : "Saved"}
           value={0}
-          href="/saved?type=SAVED_FOR_LATER"
+          href="/profile/favorites?type=SAVED_FOR_LATER"
         />
       </div>
 
@@ -850,7 +850,7 @@ export default function BuyerProfilePage() {
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
           {[
             {
-              href: "/orders",
+              href: "/profile/orders",
               label: lang === "hi" ? "मेरे Orders" : "My Orders",
               icon: <Package className="w-4 h-4" />,
             },
@@ -860,17 +860,17 @@ export default function BuyerProfilePage() {
               icon: <ShoppingCart className="w-4 h-4" />,
             },
             {
-              href: "/saved?type=FAVOURITE",
+              href: "/profile/favorites?type=FAVOURITE",
               label: lang === "hi" ? "Favourites" : "Favourites",
               icon: <Heart className="w-4 h-4" />,
             },
             {
-              href: "/saved?type=SAVED_FOR_LATER",
+              href: "/profile/favorites?type=SAVED_FOR_LATER",
               label: lang === "hi" ? "Saved" : "Saved for later",
               icon: <BookmarkIcon className="w-4 h-4" />,
             },
             {
-              href: "/notifications",
+              href: "/profile/notifications",
               label: lang === "hi" ? "Notifications" : "Notifications",
               icon: <Bell className="w-4 h-4" />,
             },
