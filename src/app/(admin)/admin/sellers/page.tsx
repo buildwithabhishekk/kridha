@@ -6,7 +6,7 @@
 
 import { useState } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
-import { useAdminSellers } from '@/hooks/useAdminSellers';
+import { useAdminMe, useAdminSellers } from '@/hooks/useAdminSellers';
 import { AdminNavbar } from '@/components/admin/AdminNavbar';
 import { ProfileStatusBadge, KycStatusBadge } from '@/components/admin/AdminStatusBadge';
 import type { SellerStatus, AdminUser } from '@/types/admin';
@@ -32,8 +32,7 @@ const FILTERS: { label: string; value?: SellerStatus }[] = [
   { label: 'Deactivated', value: 'DEACTIVATED' },
 ];
 
-// ── Hard-coded admin for demo. In production: read from queryClient or a /api/admin/me endpoint.
-const DEMO_ADMIN: AdminUser = { id: 'admin_01', name: 'Abhishek', role: 'SUPER_ADMIN' };
+const FALLBACK_ADMIN: AdminUser = { id: '', name: 'Admin', role: 'REVIEWER' };
 
 export default function AdminSellersPage() {
   const searchParams = useSearchParams();
@@ -45,6 +44,7 @@ export default function AdminSellersPage() {
   const [status, setStatus] = useState<SellerStatus | undefined>(statusParam ?? undefined);
   const [page,   setPage]   = useState(pageParam);
 
+  const { data: admin = FALLBACK_ADMIN } = useAdminMe();
   const { data, isLoading, error } = useAdminSellers(status, page);
 
   function applyFilter(s?: SellerStatus) {
@@ -57,7 +57,7 @@ export default function AdminSellersPage() {
 
   return (
     <div className="min-h-screen bg-gray-950 text-white">
-      <AdminNavbar admin={DEMO_ADMIN} />
+      <AdminNavbar admin={admin} />
 
       <main className="max-w-7xl mx-auto px-4 py-8">
 

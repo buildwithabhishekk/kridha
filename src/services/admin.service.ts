@@ -1,7 +1,14 @@
-
-// src/services/admin.service.ts
-// Business logic for all admin operations.
-// Token signing, seller status transitions, audit logging all here.
+/**
+ * Business logic for platform admin operations.
+ *
+ * Security invariants:
+ * - Constant-time login verification uses a valid cost-12 bcrypt dummy hash (`$2b$12$...`)
+ *   so missing admin emails cannot be distinguished by response timing.
+ * - Unmasked bank account / PAN details are returned ONLY to `SUPER_ADMIN`; `REVIEWER`
+ *   admins receive masked values (`****1234`).
+ * - `bankVerified` is set to `true` ONLY on `verifySeller`, `false` on `rejectSeller`,
+ *   and left unchanged on `suspendSeller`.
+ */
 
 import { AdminRole, KycStatus, SellerStatus } from "@prisma/client";
 import { adminRepo } from "@/repo/admin.repo";
@@ -9,63 +16,111 @@ import { hashAdminPassword, verifyAdminPassword } from "@/lib/adminPassword";
 import { signAdminToken } from "@/lib/adminJwt";
 import { ERR } from "@/lib/errors";
 import { logger } from "@/lib/logger";
-import type { AdminLoginInput, AdminCreateInput, AdminVerifySellerInput } from "@/schemas/admin.schemas";
+import {
+  decryptField,
+  maskAccountNumber,
+  maskPanNumber,
+} from "@/lib/crypto";
+import type {
+  AdminLoginInput,
+  AdminCreateInput,
+  AdminVerifySellerInput,
+} from "@/schemas/admin.schemas";
+
+// Valid cost-12 bcrypt hash (60 chars) so `bcrypt.compare` always performs full work on missing email.
+const BCRYPT_DUMMY_HASH =
+  "$2b$12$C6UzMDM.H6dfI/f/IKxGhu6S3sL9F/9k7V5uK8M3rT2wX4yZ1aB2C";
 
 export const adminService = {
-
-  // ── Auth ─────────────────────────────────────────────────────────────
-
+  /**
+   * Authenticates an admin by email + password and signs a 2-hour `kridha_admin` JWT.
+   */
   async login(input: AdminLoginInput, ip: string) {
-    const admin = await adminRepo.findByEmail(input.email);
+    const email = input.email.toLowerCase().trim();
+    const admin = await adminRepo.findByEmail(email);
 
-    // timing attack prevention: always hash and compare, even if admin not found
-    const DUMMY_HASH = "$argon2id$v=21$m=65536,t=4,p=6$dummy";
-    const hash = admin?.passwordHash ?? DUMMY_HASH;
+    const hash = admin?.passwordHash ?? BCRYPT_DUMMY_HASH;
     const valid = await verifyAdminPassword(input.password, hash);
 
-    // Same message for wrong email and wrong password — prevents enumeration
-    if (!admin) throw ERR.ADMIN_INVALID_CREDENTIALS;
-    if (!valid) {
-      logger.warn({ email: input.email, ip, action: "admin.login.fail" }, "Admin login failed");
+    if (!admin || !valid) {
+      logger.warn(
+        { email, ip, action: "admin.login.fail" },
+        "Admin login failed",
+      );
       throw ERR.ADMIN_INVALID_CREDENTIALS;
     }
 
     await adminRepo.updateLastLogin(admin.id);
-    const token = signAdminToken(admin.id, admin.role)
+    const token = signAdminToken(admin.id, admin.role);
 
-    logger.info({ adminId: admin.id, ip, action: "admin.login.success" }, "Admin logged in");
-    return { token, admin: { id: admin.id, name: admin.name, role: admin.role } };
+    logger.info(
+      { adminId: admin.id, ip, action: "admin.login.success" },
+      "Admin logged in",
+    );
+    return {
+      token,
+      admin: { id: admin.id, name: admin.name, role: admin.role },
+    };
   },
 
-  // ── Seller management ────────────────────────────────────────────────
+  /**
+   * Returns current authenticated admin metadata for the admin panel navbar & role gating.
+   */
+  async getMe(adminId: string) {
+    const admin = await adminRepo.findById(adminId);
+    if (!admin) throw ERR.UNAUTHENTICATED;
+    return { id: admin.id, name: admin.name, role: admin.role };
+  },
 
   async listSellers(status?: string, page?: number) {
     const s = status as SellerStatus | undefined;
     return adminRepo.listSellers(s, page);
   },
 
-  async getSellerDetail(userId: string) {
+  /**
+   * Returns full seller detail for admin review.
+   * Decrypts AES-256-GCM bank/KYC columns; reveals raw account/PAN ONLY to `SUPER_ADMIN`.
+   */
+  async getSellerDetail(userId: string, viewerRole: AdminRole) {
     const seller = await adminRepo.getSellerDetail(userId);
     if (!seller) throw ERR.SELLER_NOT_FOUND;
-    return seller;
+
+    const isSuperAdmin = viewerRole === AdminRole.SUPER_ADMIN;
+    return {
+      ...seller,
+      accountNumber: isSuperAdmin
+        ? decryptField(seller.accountNumber)
+        : maskAccountNumber(seller.accountNumber),
+      panNumber: isSuperAdmin
+        ? decryptField(seller.panNumber)
+        : maskPanNumber(seller.panNumber),
+      gstNumber: decryptField(seller.gstNumber),
+      ifscCode: decryptField(seller.ifscCode),
+    };
   },
 
   async verifySeller(
-    adminId:    string,
-    userId:     string,
-    input:      AdminVerifySellerInput,
+    adminId: string,
+    userId: string,
+    input: AdminVerifySellerInput,
   ) {
     const seller = await adminRepo.getSellerDetail(userId);
     if (!seller) throw ERR.SELLER_NOT_FOUND;
-    if (seller.profileStatus === SellerStatus.VERIFIED) throw ERR.SELLER_ALREADY_VERIFIED;
+    if (seller.profileStatus === SellerStatus.VERIFIED) {
+      throw ERR.SELLER_ALREADY_VERIFIED;
+    }
 
-    // Snapshot previous state for audit trail
-    const prev = { profileStatus: seller.profileStatus, kycStatus: seller.kycStatus };
+    const prev = {
+      profileStatus: seller.profileStatus,
+      kycStatus: seller.kycStatus,
+      bankVerified: seller.bankVerified,
+    };
 
     const updated = await adminRepo.updateSellerStatus(
       userId,
       SellerStatus.VERIFIED,
       KycStatus.VERIFIED,
+      true,
     );
 
     await adminRepo.logAction(
@@ -77,20 +132,32 @@ export const adminService = {
       { previous: prev },
     );
 
-    logger.info({ adminId, sellerId: userId, action: "admin.verify_seller" }, "Seller verified");
+    logger.info(
+      { adminId, sellerId: userId, action: "admin.verify_seller" },
+      "Seller verified",
+    );
     return updated;
   },
 
-  async rejectSeller(adminId: string, userId: string, input: AdminVerifySellerInput) {
+  async rejectSeller(
+    adminId: string,
+    userId: string,
+    input: AdminVerifySellerInput,
+  ) {
     const seller = await adminRepo.getSellerDetail(userId);
     if (!seller) throw ERR.SELLER_NOT_FOUND;
 
-    const prev = { profileStatus: seller.profileStatus, kycStatus: seller.kycStatus };
+    const prev = {
+      profileStatus: seller.profileStatus,
+      kycStatus: seller.kycStatus,
+      bankVerified: seller.bankVerified,
+    };
 
     const updated = await adminRepo.updateSellerStatus(
       userId,
       SellerStatus.DEACTIVATED,
       KycStatus.REJECTED,
+      false,
     );
 
     await adminRepo.logAction(
@@ -102,7 +169,10 @@ export const adminService = {
       { previous: prev },
     );
 
-    logger.warn({ adminId, sellerId: userId, reason: input.note }, "Seller rejected");
+    logger.warn(
+      { adminId, sellerId: userId, reason: input.note },
+      "Seller rejected",
+    );
     return updated;
   },
 
@@ -114,22 +184,23 @@ export const adminService = {
       userId,
       SellerStatus.DEACTIVATED,
       seller.kycStatus,
+      undefined,
     );
 
-    await adminRepo.logAction(adminId, "SUSPEND_SELLER", "SellerProfile", userId, note, {
-      previous: { profileStatus: seller.profileStatus },
-    });
+    await adminRepo.logAction(
+      adminId,
+      "SUSPEND_SELLER",
+      "SellerProfile",
+      userId,
+      note,
+      { previous: { profileStatus: seller.profileStatus } },
+    );
 
     logger.warn({ adminId, sellerId: userId }, "Seller suspended");
     return updated;
   },
 
-  // ── Admin user management (SUPER_ADMIN only) ─────────────────────────
-
-  async createAdmin(
-    creatorId: string,
-    input:     AdminCreateInput,
-  ) {
+  async createAdmin(creatorId: string, input: AdminCreateInput) {
     const passwordHash = await hashAdminPassword(input.password);
     const admin = await adminRepo.create(
       input.email.toLowerCase().trim(),
@@ -146,14 +217,17 @@ export const adminService = {
       `Created ${admin.role} account for ${admin.email}`,
     );
 
-    return { id: admin.id, email: admin.email, name: admin.name, role: admin.role };
+    return {
+      id: admin.id,
+      email: admin.email,
+      name: admin.name,
+      role: admin.role,
+    };
   },
 
   async listAdmins() {
     return adminRepo.listAdmins();
   },
-
-  // ── Audit ────────────────────────────────────────────────────────────
 
   async getAuditLog(targetId?: string, adminId?: string) {
     return adminRepo.getAuditLog(targetId, adminId);

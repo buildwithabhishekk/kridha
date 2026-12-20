@@ -6,16 +6,15 @@
 'use client';
 
 import { useState } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams } from 'next/navigation';
 import Link from 'next/link';
-import { useAdminSellerDetail, useSellerAction } from '@/hooks/useAdminSellers';
+import { useAdminMe, useAdminSellerDetail, useSellerAction } from '@/hooks/useAdminSellers';
 import { AdminNavbar } from '@/components/admin/AdminNavbar';
 import { ProfileStatusBadge, KycStatusBadge } from '@/components/admin/AdminStatusBadge';
 import { SellerActionModal } from '@/components/admin/SellerActionModal';
 import type { AdminAction, AdminUser } from '@/types/admin';
 
-// For demo — in production inject from admin session store or /api/admin/me
-const DEMO_ADMIN: AdminUser = { id: 'admin_01', name: 'Abhishek', role: 'SUPER_ADMIN' };
+const FALLBACK_ADMIN: AdminUser = { id: '', name: 'Admin', role: 'REVIEWER' };
 
 // ── Info row ──────────────────────────────────────────────────────────────────
 function InfoRow({ label, value, sensitive }: { label: string; value: string | null | undefined; sensitive?: boolean }) {
@@ -43,7 +42,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 
 export default function SellerDetailPage() {
   const { userId } = useParams<{ userId: string }>();
-  const router     = useRouter();
+  const { data: admin = FALLBACK_ADMIN } = useAdminMe();
 
   const { data: seller, isLoading, error } = useAdminSellerDetail(userId);
   const action = useSellerAction(userId);
@@ -77,7 +76,7 @@ export default function SellerDetailPage() {
   if (isLoading) {
     return (
       <div className="min-h-screen bg-gray-950 text-white">
-        <AdminNavbar admin={DEMO_ADMIN} />
+        <AdminNavbar admin={admin} />
         <main className="max-w-5xl mx-auto px-4 py-8">
           <div className="h-6 bg-gray-800 rounded w-48 mb-8 animate-pulse" />
           <div className="grid lg:grid-cols-3 gap-6">
@@ -106,11 +105,11 @@ export default function SellerDetailPage() {
   // Which action buttons to show based on current status + admin role
   const canVerify  = seller.profileStatus === 'PENDING';
   const canReject  = seller.profileStatus === 'PENDING';
-  const canSuspend = seller.profileStatus === 'VERIFIED' && DEMO_ADMIN.role === 'SUPER_ADMIN';
+  const canSuspend = seller.profileStatus === 'VERIFIED' && admin.role === 'SUPER_ADMIN';
 
   return (
     <div className="min-h-screen bg-gray-950 text-white">
-      <AdminNavbar admin={DEMO_ADMIN} />
+      <AdminNavbar admin={admin} />
 
       {/* Toast */}
       {toast && (
