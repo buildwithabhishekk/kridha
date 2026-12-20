@@ -1,12 +1,44 @@
+/**
+ * Dual-mode sliding-window rate limiter (Upstash HTTP in production, lazy local Redis in dev).
+ *
+ * Serverless invariant:
+ * - Never executes top-level `await` at module import time so cold starts and `next build`
+ *   never block or crash when a local Redis socket is unreachable.
+ * - Fails open on transient Redis errors to preserve API availability.
+ */
+
 import { Ratelimit } from "@upstash/ratelimit";
 import { Redis as UpstashRedis } from "@upstash/redis";
 import { createClient } from "redis";
 import { logger } from "./logger";
 
-const hasUpstash = !!process.env.UPSTASH_REDIS_REST_URL?.length;
+// Normalized rate-limit check outcome returned by both Upstash and local Redis limiters.
+export interface RateLimitResult {
+  success: boolean;
+  remaining: number;
+}
 
-// Upstash-based limiter (production)
-function makeUpstashLimiters() {
+// Uniform rate-limiter handle consumed by `src/proxy.ts`.
+export interface RateLimiterHandle {
+  limit: (key: string) => Promise<RateLimitResult>;
+}
+
+// Complete set of Kridha rate-limiting tiers.
+export interface KridhaLimiters {
+  generalLimiter: RateLimiterHandle;
+  authLimiter: RateLimiterHandle;
+  adminAuthLimiter: RateLimiterHandle;
+  accountLimiter: RateLimiterHandle;
+  globalAuthLimiter: RateLimiterHandle;
+  refreshLimiter: RateLimiterHandle;
+}
+
+const hasUpstash = Boolean(process.env.UPSTASH_REDIS_REST_URL?.length);
+
+/**
+ * Creates Upstash HTTP-backed sliding-window limiters for Vercel serverless production.
+ */
+function makeUpstashLimiters(): KridhaLimiters {
   const redis = new UpstashRedis({
     url: process.env.UPSTASH_REDIS_REST_URL!,
     token: process.env.UPSTASH_REDIS_REST_TOKEN!,
@@ -27,11 +59,11 @@ function makeUpstashLimiters() {
     }),
     accountLimiter: new Ratelimit({
       redis,
-      limiter: Ratelimit.slidingWindow(10, "15 m"), //per account
+      limiter: Ratelimit.slidingWindow(10, "15 m"),
     }),
     globalAuthLimiter: new Ratelimit({
       redis,
-      limiter: Ratelimit.slidingWindow(3000, "1 m"), //platform-wide
+      limiter: Ratelimit.slidingWindow(3000, "1 m"),
     }),
     refreshLimiter: new Ratelimit({
       redis,
@@ -40,94 +72,98 @@ function makeUpstashLimiters() {
   };
 }
 
-//Local Redis sliding window implementation
-class LocalRateLimit {
-  private client: ReturnType<typeof createClient>;
-  private limit: number;
-  private window: number; //ttlSeconds
+type LocalRedisClient = ReturnType<typeof createClient>;
 
-  constructor(
-    client: ReturnType<typeof createClient>,
-    limit: number,
-    windowSeconds: number,
-  ) {
-    this.client = client;
-    this.limit = limit;
-    this.window = windowSeconds;
+let localClientPromise: Promise<LocalRedisClient | null> | null = null;
+
+/**
+ * Lazily opens a single local Docker Redis connection on first rate-limit check in dev.
+ * Returns `null` if local Redis is down so callers cleanly fail open.
+ */
+async function getLocalRedisClient(): Promise<LocalRedisClient | null> {
+  if (!localClientPromise) {
+    localClientPromise = (async () => {
+      try {
+        const client = createClient({
+          url: process.env.REDIS_URL ?? "redis://localhost:6379",
+        });
+        client.on("error", () => {
+          // Handled via fail-open below; prevent unhandled EventEmitter crash
+        });
+        await client.connect();
+        return client;
+      } catch {
+        logger.warn(
+          {},
+          "Local Redis unavailable — dev rate limiting disabled (fail-open)",
+        );
+        return null;
+      }
+    })();
+  }
+  return localClientPromise;
+}
+
+/**
+ * Local sorted-set sliding window limiter used only in local dev when Upstash is unconfigured.
+ */
+class LocalRateLimit implements RateLimiterHandle {
+  private readonly maxRequests: number;
+  private readonly windowSeconds: number;
+
+  constructor(maxRequests: number, windowSeconds: number) {
+    this.maxRequests = maxRequests;
+    this.windowSeconds = windowSeconds;
   }
 
-  async check(key: string): Promise<{ success: boolean; remaining: number }> {
+  /**
+   * Evaluates and records one request timestamp in Redis ZSET; fails open if Redis is offline.
+   */
+  async limit(key: string): Promise<RateLimitResult> {
+    const client = await getLocalRedisClient();
+    if (!client) {
+      return { success: true, remaining: this.maxRequests };
+    }
+
     try {
       const now = Date.now();
-      const windowMs = this.window * 1000;
+      const windowMs = this.windowSeconds * 1000;
       const redisKey = `rl:${key}`;
 
-      // Sliding window using sorted set
-      // Score = timestamp, member = unique request id
-      await this.client.zRemRangeByScore(redisKey, 0, now - windowMs);
-      const count = await this.client.zCard(redisKey);
+      await client.zRemRangeByScore(redisKey, 0, now - windowMs);
+      const count = await client.zCard(redisKey);
 
-      if (count >= this.limit) {
+      if (count >= this.maxRequests) {
         return { success: false, remaining: 0 };
       }
 
-      await this.client.zAdd(redisKey, {
+      await client.zAdd(redisKey, {
         score: now,
-        value: `${crypto.randomUUID()}`,
+        value: crypto.randomUUID(),
       });
-      await this.client.expire(redisKey, this.window);
+      await client.expire(redisKey, this.windowSeconds);
 
-      return { success: true, remaining: this.limit - count - 1 };
-    } catch (err) {
-      return { success: true, remaining: this.limit }; // fail-open
+      return { success: true, remaining: this.maxRequests - count - 1 };
+    } catch {
+      return { success: true, remaining: this.maxRequests };
     }
   }
 }
 
-async function makeLocalLimiters() {
-  const client = createClient({
-    url: process.env.REDIS_URL ?? "redis://localhost:6379",
-  });
-  await client
-    .connect()
-    .catch(() =>
-      logger.warn({}, "Local Redis unavailable - rate limiting disabled"),
-  );
-  
-  
-  const make = (limit: number, windowSec: number) =>
-    new LocalRateLimit(client, limit, windowSec);
-
-  const generalLimiter = make(60, 60);
-  const authLimiter = make(5, 60);
-  const adminAuthLimiter = make(3, 60);
-  const accountLimiter = make(10, 900);
-  const globalAuthLimiter = make(3000, 60);
-  const refreshLimiter = make(30, 60);
-
+/**
+ * Instantiates lazy local-Redis limiters synchronously without blocking module load.
+ */
+function makeLocalLimiters(): KridhaLimiters {
   return {
-    generalLimiter: {
-      limit: (k: string) => generalLimiter.check(k),
-    },
-    authLimiter: {
-      limit: (k: string) => authLimiter.check(k),
-    },
-    adminAuthLimiter: {
-      limit: (k: string) => adminAuthLimiter.check(k),
-    },
-    accountLimiter: {
-      limit: (k: string) => accountLimiter.check(k),
-    },
-    globalAuthLimiter: {
-      limit: (k: string) => globalAuthLimiter.check(k),
-    },
-    refreshLimiter: {
-      limit: (k: string) => refreshLimiter.check(k),
-    }
+    generalLimiter: new LocalRateLimit(60, 60),
+    authLimiter: new LocalRateLimit(5, 60),
+    adminAuthLimiter: new LocalRateLimit(3, 60),
+    accountLimiter: new LocalRateLimit(10, 900),
+    globalAuthLimiter: new LocalRateLimit(3000, 60),
+    refreshLimiter: new LocalRateLimit(30, 60),
   };
 }
 
-// Export - resolved at module load
-export const limiters = hasUpstash
+export const limiters: KridhaLimiters = hasUpstash
   ? makeUpstashLimiters()
-  : await makeLocalLimiters();
+  : makeLocalLimiters();

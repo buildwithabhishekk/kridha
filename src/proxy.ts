@@ -1,14 +1,30 @@
+/**
+ * Next.js 16 Proxy Gatekeeper (`src/proxy.ts`).
+ *
+ * Responsibilities:
+ * 1. Page-level cookie gate for protected buyer/seller/admin pages (fast redirect before SSR).
+ * 2. Constant-time Bearer token check for `/api/cron/*`.
+ * 3. Separate `/api/admin/*` rate limiting + `kridha_admin` JWT verification.
+ * 4. 3-layer rate limiting (per-IP, per-account login stuffing, global auth DDoS).
+ * 5. Protected `/api/*` JWT verification — ALWAYS returns `401 UNAUTHENTICATED` on expired
+ *    access tokens (never a 307 redirect to `/api/auth/refresh`) so the Axios client interceptor
+ *    cleanly refreshes once and replays queued requests.
+ */
+
 import { NextRequest, NextResponse } from "next/server";
 import jwt from "jsonwebtoken";
+import crypto from "crypto";
 import { logger } from "@/lib/logger";
 import { limiters } from "@/lib/rateLimiter";
-import * as Sentry from "@sentry/nextjs";
-import crypto from "crypto";
+import { metrics } from "@/lib/metrics";
 
+// Claims embedded in `kridha_access` JWT.
 interface JwtPayload {
   userId: string;
   roles: string[];
 }
+
+// Claims embedded in `kridha_admin` JWT.
 interface AdminJwtPayload {
   adminId: string;
   role: string;
@@ -18,19 +34,23 @@ interface AdminJwtPayload {
 const PUBLIC_EXACT = new Set([
   "/api/auth/signup",
   "/api/auth/login",
+  "/api/auth/logout",
   "/api/auth/refresh",
   "/api/auth/reset-pin-request",
   "/api/auth/reset-pin",
   "/api/auth/me",
   "/api/health",
+  "/api/metrics",
   "/api/webhooks/razorpay",
   "/api/pincode",
-  "/api/admin/auth/login", // admin login is public (has its own limiter)
+  "/api/admin/auth/login",
 ]);
 
+// Explicitly excludes `/api/products/mine` (seller-only route).
 const PUBLIC_GET_PATTERNS = [
-  /^\/api\/products(\/[^\/]+)?$/,
+  /^\/api\/products$/,
   /^\/api\/products\/deals$/,
+  /^\/api\/products\/(?!mine(?:\/|$))[^\/]+$/,
   /^\/api\/reviews$/,
 ];
 
@@ -41,14 +61,42 @@ const AUTH_PATHS = new Set([
   "/api/auth/reset-pin",
 ]);
 
-const PROTECTED_PAGES = [
+const PROTECTED_USER_PAGES = [
   "/cart",
   "/checkout",
+  "/pay",
   "/orders",
   "/profile",
+  "/seller",
   "/saved",
 ];
 
+/**
+ * Extracts the client IP from Vercel/proxy headers (`x-forwarded-for` first hop or `x-real-ip`)
+ * so users behind proxies do not collide in a shared `"127.0.0.1"` rate-limit bucket.
+ */
+function getClientIp(req: NextRequest): string {
+  const forwarded = req.headers.get("x-forwarded-for");
+  if (forwarded) {
+    const firstHop = forwarded.split(",")[0]?.trim();
+    if (firstHop) return firstHop;
+  }
+  return req.headers.get("x-real-ip")?.trim() || "127.0.0.1";
+}
+
+/**
+ * Constant-time string equality check using UTF-8 buffers to avoid timing leaks.
+ */
+function safeEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+/**
+ * Returns a standard 401 JSON envelope for unauthenticated API requests.
+ */
 function unauthenticated() {
   return NextResponse.json(
     {
@@ -60,6 +108,9 @@ function unauthenticated() {
   );
 }
 
+/**
+ * Returns a standard 429 JSON envelope with `X-RateLimit-Remaining`.
+ */
 function rateLimited(remaining: number) {
   return NextResponse.json(
     {
@@ -71,50 +122,89 @@ function rateLimited(remaining: number) {
   );
 }
 
-// src/proxy.ts — reorder sections
-
+/**
+ * Main Next.js 16 proxy entrypoint guarding matched pages and all `/api/*` endpoints.
+ */
 export async function proxy(req: NextRequest) {
-  const { pathname } = req.nextUrl;
+  const { pathname, search } = req.nextUrl;
 
-  if (PROTECTED_PAGES.some(p => pathname.startsWith(p))) {
-    const token = req.cookies.get("kridha_access")?.value;
-
-    if (!token) {
-      return NextResponse.redirect(new URL("/login", req.url));
+  // 0a. Admin pages — require valid `kridha_admin` cookie (except `/admin/login`)
+  if (pathname.startsWith("/admin") && pathname !== "/admin/login") {
+    const adminToken = req.cookies.get("kridha_admin")?.value;
+    if (!adminToken) {
+      return NextResponse.redirect(new URL("/admin/login", req.url));
     }
-
     try {
-      jwt.verify(token, process.env.JWT_SECRET!, {
+      const payload = jwt.verify(adminToken, process.env.ADMIN_JWT_SECRET!, {
         algorithms: ["HS256"],
-      });
-
+      }) as AdminJwtPayload;
+      if (payload.type !== "admin") {
+        return NextResponse.redirect(new URL("/admin/login", req.url));
+      }
       return NextResponse.next();
     } catch {
-      return NextResponse.redirect(new URL("/login", req.url));
+      return NextResponse.redirect(new URL("/admin/login", req.url));
     }
   }
 
-  // 1. Cron — secret check first, no rate limiting needed
+  // 0b. Protected buyer/seller pages — allow valid access cookie OR active refresh cookie
+  //     (when access cookie expired after 15m, let the page mount so Axios refreshes silently)
+  if (PROTECTED_USER_PAGES.some((p) => pathname.startsWith(p))) {
+    const accessToken = req.cookies.get("kridha_access")?.value;
+    const hasRefresh = Boolean(req.cookies.get("kridha_refresh")?.value);
+
+    if (accessToken) {
+      try {
+        jwt.verify(accessToken, process.env.JWT_SECRET!, {
+          algorithms: ["HS256"],
+        });
+        return NextResponse.next();
+      } catch {
+        if (hasRefresh) return NextResponse.next();
+      }
+    } else if (hasRefresh) {
+      return NextResponse.next();
+    }
+
+    const loginUrl = new URL("/login", req.url);
+    loginUrl.searchParams.set("redirect", `${pathname}${search}`);
+    return NextResponse.redirect(loginUrl);
+  }
+
+  // 1. Cron routes — constant-time secret check, no IP rate limit
   if (pathname.startsWith("/api/cron/")) {
-    const auth = req.headers.get("authorization");
-    if (auth !== `Bearer ${process.env.CRON_SECRET}`) return unauthenticated();
+    const secret = process.env.CRON_SECRET;
+    const auth = req.headers.get("authorization") ?? "";
+    if (!secret || !safeEqual(auth, `Bearer ${secret}`)) {
+      return unauthenticated();
+    }
     return NextResponse.next();
   }
 
-  const ip = req.headers.get("x-real-ip") ?? "127.0.0.1";
+  const ip = getClientIp(req);
 
-  // 2. Admin routes — separate auth surface
+  // 2. Admin API routes — completely isolated auth & rate-limit surface
   if (pathname.startsWith("/api/admin/")) {
     if (pathname === "/api/admin/auth/login") {
       try {
-        const { success, remaining } = await limiters.adminAuthLimiter.limit(`admin_login:${ip}`);
+        const { success, remaining } = await limiters.adminAuthLimiter.limit(
+          `admin_login:${ip}`,
+        );
         if (!success) {
-          logger.warn({ event: "security.rate_limited", ip, path: pathname }, "admin rate limited");
+          metrics.rateLimitHit("admin");
+          logger.warn(
+            { event: "security.rate_limited", ip, path: pathname },
+            "admin rate limited",
+          );
           return rateLimited(remaining);
         }
       } catch (err) {
-        logger.error({ err }, "Admin rate limiter failed");
+        logger.error({ err }, "Admin rate limiter failed — fail open");
       }
+      return NextResponse.next();
+    }
+
+    if (pathname === "/api/admin/auth/logout") {
       return NextResponse.next();
     }
 
@@ -126,19 +216,17 @@ export async function proxy(req: NextRequest) {
         algorithms: ["HS256"],
       }) as AdminJwtPayload;
       if (payload.type !== "admin") return unauthenticated();
-
-      const headers = new Headers(req.headers);
-      headers.set("x-admin-id", payload.adminId);
-      headers.set("x-admin-role", payload.role);
-      return NextResponse.next({ request: { headers } });
+      return NextResponse.next();
     } catch {
-      logger.warn({ event: "security.admin_auth_failed", path: pathname }, "invalid admin token");
+      logger.warn(
+        { event: "security.admin_auth_failed", path: pathname },
+        "invalid admin token",
+      );
       return unauthenticated();
     }
   }
 
-  // 3. Layer 1 — Per-IP rate limiting (ALL routes except webhook and cron)
-  // Runs before PUBLIC_EXACT so login/signup are also IP-rate-limited
+  // 3. Layer 1 — Per-IP rate limiting (all API routes except webhook & cron)
   if (pathname !== "/api/webhooks/razorpay") {
     const limiter =
       pathname === "/api/auth/refresh"
@@ -152,6 +240,7 @@ export async function proxy(req: NextRequest) {
         `ip:${pathname}:${ip}`,
       );
       if (!success) {
+        metrics.rateLimitHit("ip");
         logger.warn(
           { event: "security.rate_limited_ip", ip, path: pathname, layer: 1 },
           "IP rate limited",
@@ -166,7 +255,7 @@ export async function proxy(req: NextRequest) {
     }
   }
 
-  // 4. Layer 2 — Per-account (login only, distributed stuffing prevention)
+  // 4. Layer 2 — Per-account credential stuffing protection on login
   if (pathname === "/api/auth/login" && req.method === "POST") {
     try {
       const body = await req
@@ -177,13 +266,13 @@ export async function proxy(req: NextRequest) {
 
       if (phone && typeof phone === "string") {
         const normalizedPhone = phone.replace(/\D/g, "");
-
         const accountKey =
           "account:" +
           crypto.createHash("sha256").update(normalizedPhone).digest("hex");
         const { success } = await limiters.accountLimiter.limit(accountKey);
 
         if (!success) {
+          metrics.rateLimitHit("account");
           logger.warn(
             {
               event: "security.rate_limited_account",
@@ -193,11 +282,6 @@ export async function proxy(req: NextRequest) {
             },
             "Account rate limited — possible credential stuffing",
           );
-
-          Sentry.captureMessage(
-            `Account rate limit: ${phone.slice(-4)} from ${ip}`,
-            "warning",
-          );
           return rateLimited(0);
         }
       }
@@ -206,11 +290,12 @@ export async function proxy(req: NextRequest) {
     }
   }
 
-  // 5. Layer 3 — Global auth (resource exhaustion / DDoS prevention)
+  // 5. Layer 3 — Global auth DDoS circuit breaker
   if (AUTH_PATHS.has(pathname)) {
     try {
       const { success } = await limiters.globalAuthLimiter.limit("global:auth");
       if (!success) {
+        metrics.rateLimitHit("global");
         logger.error(
           {
             event: "security.global_auth_rate_limited",
@@ -218,12 +303,7 @@ export async function proxy(req: NextRequest) {
             path: pathname,
             layer: 3,
           },
-          "CRITICAL: global auth rate limit — possible DDoS",
-        );
-
-        Sentry.captureMessage(
-          "Global auth rate limit exceeded — possible DDoS",
-          "fatal",
+          "CRITICAL: global auth rate limit exceeded",
         );
         return rateLimited(0);
       }
@@ -232,29 +312,17 @@ export async function proxy(req: NextRequest) {
     }
   }
 
-  // 6. Public exact routes — pass through (auth handled above already)
+  // 6. Public exact routes
   if (PUBLIC_EXACT.has(pathname)) return NextResponse.next();
 
-  // 7. Public GET — optional auth for INV-14 (seller feed exclusion)
+  // 7. Public GET routes (optional auth handled inside route handler via getOptionalUser)
   const isPublicGet =
-    req.method === "GET" && PUBLIC_GET_PATTERNS.some(r => r.test(pathname));
+    req.method === "GET" && PUBLIC_GET_PATTERNS.some((r) => r.test(pathname));
+  if (isPublicGet) return NextResponse.next();
 
+  // 8. Protected API routes — require valid `kridha_access` cookie.
+  //    Return 401 (never 307 redirect) so Axios single-flight refresh handles expiry cleanly.
   const token = req.cookies.get("kridha_access")?.value;
-
-  if (isPublicGet) {
-    if (!token) return NextResponse.next();
-    try {
-      const payload = jwt.verify(token, process.env.JWT_SECRET!, {
-        algorithms: ["HS256"],
-      }) as JwtPayload;
-      if (!payload?.userId) return NextResponse.next();
-      return NextResponse.next();
-    } catch {
-      return NextResponse.next(); // invalid token on public route — pass through
-    }
-  }
-
-  // 8. Protected routes — require valid kridha_access cookie
   if (!token) return unauthenticated();
 
   try {
@@ -264,11 +332,10 @@ export async function proxy(req: NextRequest) {
     if (!payload?.userId) return unauthenticated();
     return NextResponse.next();
   } catch {
-    const refresh = req.cookies.get("kridha_refresh")?.value;
-    if (refresh) {
-      return NextResponse.redirect(new URL("/api/auth/refresh", req.url));
-    }
-    logger.warn({ event: "security.auth_failed", path: pathname }, "invalid user token");
+    logger.warn(
+      { event: "security.auth_failed", path: pathname },
+      "invalid or expired user access token",
+    );
     return unauthenticated();
   }
 }
@@ -276,10 +343,13 @@ export async function proxy(req: NextRequest) {
 export const config = {
   matcher: [
     "/api/:path*",
+    "/admin/:path*",
     "/cart/:path*",
     "/checkout/:path*",
+    "/pay/:path*",
     "/orders/:path*",
     "/profile/:path*",
+    "/seller/:path*",
     "/saved/:path*",
   ],
 };

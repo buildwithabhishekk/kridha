@@ -1,17 +1,27 @@
-// setAuthCookies / clearAuthCookies — used by login + logout routes.
-// kridha_refresh path=/api/auth — only sent on auth requests.
-// kridha_lang NOT HttpOnly — next-intl client-side needs it.
-// ─────────────────────────────────────────────────────────────────────────────
+/**
+ * Cookie helpers for buyer/seller authentication sessions.
+ *
+ * Security invariants:
+ * - `kridha_access` and `kridha_refresh` are `HttpOnly` + `SameSite=Lax` + `Secure` (in prod).
+ * - `kridha_refresh` is path-scoped to `/api/auth` so it is never sent on regular API calls.
+ * - `kridha_access_exp` is non-HttpOnly (epoch seconds) for proactive client refresh timers
+ *   and MUST be cleared alongside auth cookies on logout.
+ */
 
 import { NextResponse } from "next/server";
 
 const IS_PROD = process.env.NODE_ENV === "production";
 
+// Access + refresh token pair minted by `tokenService`.
 interface TokenPair {
   accessToken: string;
   refreshToken: string;
 }
 
+/**
+ * Sets all auth and locale cookies on login, refresh, or seller-role upgrade.
+ * Side effects: Mutates `Set-Cookie` headers on `res`.
+ */
 export function setAuthCookies(
   res: NextResponse,
   tokens: TokenPair,
@@ -24,6 +34,7 @@ export function setAuthCookies(
     path: "/",
     maxAge: 60 * 15,
   });
+
   res.cookies.set("kridha_refresh", tokens.refreshToken, {
     httpOnly: true,
     secure: IS_PROD,
@@ -31,7 +42,8 @@ export function setAuthCookies(
     path: "/api/auth",
     maxAge: 60 * 60 * 24 * 7,
   });
-  // Not HttpOnly — next-intl reads this from client JS
+
+  // Not HttpOnly — next-intl client components read locale directly
   res.cookies.set("kridha_lang", preferredLang === "en" ? "en" : "hi", {
     httpOnly: false,
     secure: IS_PROD,
@@ -40,19 +52,47 @@ export function setAuthCookies(
     maxAge: 60 * 60 * 24 * 365,
   });
 
-  const accessExp = Math.floor(Date.now() / 1000) + 15 * 60; // 15 min from now
-
+  const accessExp = Math.floor(Date.now() / 1000) + 15 * 60;
   res.cookies.set("kridha_access_exp", String(accessExp), {
-    httpOnly: false, // Must be readable by JS
+    httpOnly: false,
     secure: IS_PROD,
-    sameSite: "strict",
+    sameSite: "lax",
     path: "/",
-    maxAge: 15 * 60, // Same lifetime as access token
+    maxAge: 60 * 15,
   });
 }
 
+/**
+ * Expires every user auth cookie (including `kridha_access_exp`) so browser timers
+ * and middleware immediately treat the session as logged out.
+ */
 export function clearAuthCookies(res: NextResponse): void {
-  res.cookies.set("kridha_access", "", { maxAge: 0, path: "/" });
-  res.cookies.set("kridha_refresh", "", { maxAge: 0, path: "/api/auth" });
-  res.cookies.set("kridha_lang", "", { maxAge: 0, path: "/" });
+  res.cookies.set("kridha_access", "", {
+    httpOnly: true,
+    secure: IS_PROD,
+    sameSite: "lax",
+    maxAge: 0,
+    path: "/",
+  });
+  res.cookies.set("kridha_refresh", "", {
+    httpOnly: true,
+    secure: IS_PROD,
+    sameSite: "lax",
+    maxAge: 0,
+    path: "/api/auth",
+  });
+  res.cookies.set("kridha_access_exp", "", {
+    httpOnly: false,
+    secure: IS_PROD,
+    sameSite: "lax",
+    maxAge: 0,
+    path: "/",
+  });
+  res.cookies.set("kridha_lang", "", {
+    httpOnly: false,
+    secure: IS_PROD,
+    sameSite: "lax",
+    maxAge: 0,
+    path: "/",
+  });
 }
