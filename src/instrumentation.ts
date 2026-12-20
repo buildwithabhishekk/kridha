@@ -1,11 +1,53 @@
-export async function register() {
-  if (process.env.NEXT_RUNTIME === "nodejs") {
-    const Sentry = await import("@sentry/nextjs");
-    Sentry.init({
-      // GlitchTip DSN — format: https://<key>@app.glitchtip.com/<project-id>
-      dsn: process.env.GLITCHTIP_DSN,
-      tracesSampleRate: process.env.NODE_ENV === "production" ? 0.1 : 1.0,
-      environment: process.env.NODE_ENV,
-    });
-  }
+/**
+ * Next.js 16 instrumentation hook (`src/instrumentation.ts`).
+ *
+ * Responsibilities:
+ * 1. `register()` — initializes `@vercel/otel` for automatic HTTP, Route Handler,
+ *    and outbound `fetch` OpenTelemetry distributed tracing on Vercel (exports via
+ *    `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_EXPORTER_OTLP_HEADERS` or Vercel OTel Drain).
+ * 2. `onRequestError()` — captures unhandled Next.js server/RSC/route errors into
+ *    trace-correlated Pino JSON logs + Prometheus/OTLP error metrics and flushes
+ *    before the serverless invocation terminates.
+ */
+
+import type { Instrumentation } from "next";
+import { registerOTel } from "@vercel/otel";
+
+export function register() {
+  registerOTel({
+    serviceName: process.env.OTEL_SERVICE_NAME ?? "kridha-api",
+  });
 }
+
+export const onRequestError: Instrumentation.onRequestError = async (
+  err,
+  request,
+  context,
+) => {
+  const [{ logger }, { metrics, flushMetricsOtlp }] = await Promise.all([
+    import("@/lib/logger"),
+    import("@/lib/metrics"),
+  ]);
+
+  const message = err instanceof Error ? err.message : String(err);
+  const digest =
+    typeof err === "object" && err !== null && "digest" in err
+      ? String((err as { digest?: unknown }).digest)
+      : undefined;
+
+  metrics.httpError("UNHANDLED_SERVER_ERROR", 500);
+  logger.error(
+    {
+      event: "server.request_error",
+      message,
+      digest,
+      method: request.method,
+      path: request.path,
+      routePath: context.routePath,
+      routeType: context.routeType,
+    },
+    "Unhandled Next.js server error",
+  );
+
+  await flushMetricsOtlp();
+};

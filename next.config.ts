@@ -31,7 +31,7 @@ const securityHeaders = [
       "img-src 'self' res.cloudinary.com data: blob:",
 
       // ✅ API calls + Razorpay tracking
-      "connect-src 'self' https://api.cloudinary.com *.supabase.co *.upstash.io app.glitchtip.com https://api.razorpay.com https://lumberjack.razorpay.com",
+      "connect-src 'self' https://api.cloudinary.com *.supabase.co *.upstash.io https://api.razorpay.com https://lumberjack.razorpay.com",
 
       // ✅ REQUIRED for Razorpay modal
       "frame-src https://api.razorpay.com https://checkout.razorpay.com",
@@ -63,5 +63,5 @@ const nextConfig: NextConfig = {
   },
 };
 
-// withNextIntl only — GlitchTip needs no webpack plugin at build time
+// withNextIntl only — OpenTelemetry registers via src/instrumentation.ts at runtime
 export default withNextIntl(nextConfig);

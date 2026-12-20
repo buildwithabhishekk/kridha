@@ -1,8 +1,15 @@
-// Pino structured JSON logger. Redacts sensitive fields before writing to stdout.
-// pino-pretty in dev only — raw JSON in production (Vercel log drain reads it).
-// ─────────────────────────────────────────────────────────────────────────────
+/**
+ * Trace-correlated structured JSON logger (Pino).
+ *
+ * Observability invariants:
+ * - Automatically attaches active OpenTelemetry `traceId` and `spanId` to every log record
+ *   via Pino `mixin()` so Vercel/Grafana logs jump directly to distributed traces.
+ * - Redacts credentials, PINs, OTPs, cookies, signatures, and bank/KYC fields before stdout.
+ * - Uses `pino-pretty` in dev only; emits raw newline-delimited JSON in production.
+ */
 
 import pino from "pino";
+import { trace } from "@opentelemetry/api";
 
 const isDev = process.env.NODE_ENV !== "production";
 
@@ -18,9 +25,20 @@ export const logger = pino({
       },
     },
   }),
-  base: { service: "kridha-api" },
-
-  // Fields redacted before writing — never appear in any log output
+  base: {
+    service: "kridha-api",
+    env: process.env.VERCEL_ENV ?? process.env.NODE_ENV ?? "development",
+  },
+  mixin() {
+    const span = trace.getActiveSpan();
+    if (!span) return {};
+    const ctx = span.spanContext();
+    if (!ctx.traceId || !ctx.spanId) return {};
+    return {
+      traceId: ctx.traceId,
+      spanId: ctx.spanId,
+    };
+  },
   redact: {
     paths: [
       "pinHash",
@@ -35,12 +53,15 @@ export const logger = pino({
       "userSession",
       "headers.authorization",
       "headers.cookie",
+      "headers['x-razorpay-signature']",
       "body.pin",
       "body.newPin",
       "body.otp",
+      "razorpaySignature",
       "accountNumber",
       "ifscCode",
       "panNumber",
+      "gstNumber",
     ],
     censor: "[REDACTED]",
   },

@@ -1,42 +1,91 @@
-// src/lib/withLogger.ts
-import { NextRequest, NextResponse } from "next/server";
-import { randomUUID } from "crypto";
-import { logger } from "./logger";
+/**
+ * Route-handler observability wrapper (`withLogger`).
+ *
+ * What it guarantees for every wrapped API route:
+ * 1. Correlates every request with `x-request-id` (reusing incoming or generating UUID)
+ *    and sets `kridha.action` on the active OpenTelemetry span.
+ * 2. Records Prometheus/OTLP HTTP request counter + latency histogram (`metrics.httpRequest`).
+ * 3. Schedules `flushMetricsOtlp()` inside Next.js 16 `after()` so Vercel pushes buffered
+ *    delta metrics to Grafana Cloud / OTel Collector after response bytes flush — zero latency impact.
+ */
 
-type RouteHandler = (
+import { NextRequest, NextResponse, after } from "next/server";
+import { randomUUID } from "crypto";
+import { trace } from "@opentelemetry/api";
+import { logger } from "./logger";
+import { flushMetricsOtlp, metrics } from "./metrics";
+
+type StaticRouteHandler = (req: NextRequest) => Promise<NextResponse>;
+type DynamicRouteHandler<TParams extends Record<string, string>> = (
   req: NextRequest,
-  ctx?: { params: Promise<Record<string, string>> },
+  ctx: { params: Promise<TParams> },
 ) => Promise<NextResponse>;
 
+/**
+ * Safely schedules an OTLP metrics flush via Next.js `after()` (falls back cleanly outside Next runtime).
+ */
+function scheduleMetricsFlush(): void {
+  try {
+    after(async () => {
+      await flushMetricsOtlp();
+    });
+  } catch {
+    // Running inside unit test or non-Next runtime — skip `after()` scheduling
+  }
+}
+
 export function withLogger(
-  handler: RouteHandler,
+  handler: StaticRouteHandler,
   action: string,
-): RouteHandler {
-  return async (req, ctx) => {
+): StaticRouteHandler;
+export function withLogger<TParams extends Record<string, string>>(
+  handler: DynamicRouteHandler<TParams>,
+  action: string,
+): DynamicRouteHandler<TParams>;
+export function withLogger(
+  handler: (req: NextRequest, ctx: never) => Promise<NextResponse>,
+  action: string,
+) {
+  return async (req: NextRequest, ctx: never): Promise<NextResponse> => {
     const start = Date.now();
     const requestId = req.headers.get("x-request-id") ?? randomUUID();
-    const log = logger.child({ requestId });
+    const log = logger.child({ requestId, action });
+
+    const span = trace.getActiveSpan();
+    if (span) {
+      span.setAttribute("kridha.action", action);
+      span.setAttribute("kridha.request_id", requestId);
+    }
 
     try {
       const res = await handler(req, ctx);
+      const ms = Date.now() - start;
+
+      metrics.httpRequest(req.method, req.nextUrl.pathname, res.status, ms);
+      scheduleMetricsFlush();
+
       log.info(
         {
-          action,
           method: req.method,
           path: req.nextUrl.pathname,
           status: res.status,
-          ms: Date.now() - start,
+          ms,
         },
         "request",
       );
+
+      res.headers.set("x-request-id", requestId);
       return res;
     } catch (err) {
+      const ms = Date.now() - start;
+      metrics.httpRequest(req.method, req.nextUrl.pathname, 500, ms);
+      scheduleMetricsFlush();
+
       log.error(
         {
-          action,
           method: req.method,
           path: req.nextUrl.pathname,
-          ms: Date.now() - start,
+          ms,
           err,
         },
         "request_failed",
