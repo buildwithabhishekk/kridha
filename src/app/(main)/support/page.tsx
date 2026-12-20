@@ -5,10 +5,7 @@
 import * as Accordion from "@radix-ui/react-accordion";
 import {
   ChevronDown,
-  MessageCircle,
   Mail,
-  Phone,
-  Clock,
   HelpCircle,
 } from "lucide-react";
 import Link from "next/link";
@@ -27,10 +24,10 @@ const CONTACT_CHANNELS = [
   },
   {
     icon: "📧",
-    href: "mailto:support@kridha.in",
+    href: "mailto:buildwithabhishek.k@gmail.com",
     label: "Email",
-    sub: "support@kridha.in",
-    subEn: "support@kridha.in",
+    sub: "buildwithabhishek.k@gmail.com",
+    subEn: "buildwithabhishek.k@gmail.com",
     bg: "bg-blue-50 dark:bg-blue-950/20 border-blue-200 dark:border-blue-800",
     textCls: "text-blue-700 dark:text-blue-400",
     external: false,
@@ -207,7 +204,7 @@ export default function SupportPage() {
             : "Our team responds quickly"}
         </p>
         <Link
-          href="mailto:support@kridha.in"
+          href="mailto:buildwithabhishek.k@gmail.com"
           className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-kridha-primary text-white text-label-sm font-semibold hover:bg-kridha-primary-hover transition-colors"
         >
           <Mail className="w-4 h-4" />

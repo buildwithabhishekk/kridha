@@ -1,28 +1,47 @@
-import type { Config } from 'jest';
+/**
+ * Jest configuration aligned to the repository's `_tests_` folder structure.
+ * Keeps `unit` and `integration` as named projects so `npm run test:unit` runs fast
+ * without requiring a live Postgres/HTTP server.
+ */
+
+import type { Config } from "jest";
+
+const sharedTransform: Config["transform"] = {
+  "^.+\\.tsx?$": [
+    "ts-jest",
+    { tsconfig: { paths: { "@/*": ["./src/*"] } } },
+  ],
+};
+
+const sharedModuleMapper = { "^@/(.*)$": "<rootDir>/src/$1" };
 
 const config: Config = {
-  testEnvironment:  'node',
-  transform:        { '^.+\\.tsx?$': ['ts-jest', { tsconfig: { paths: { '@/*': ['./src/*'] } } }] },
-  moduleNameMapper: { '^@/(.*)$': '<rootDir>/src/$1' },
-  testMatch:        ['**/__tests__/**/*.test.ts'],
+  testEnvironment: "node",
+  transform: sharedTransform,
+  moduleNameMapper: sharedModuleMapper,
   projects: [
     {
-      displayName:     'unit',
-      testMatch:       ['**/__tests__/unit/**/*.test.ts'],
-      testEnvironment: 'node',
+      displayName: "unit",
+      testEnvironment: "node",
+      transform: sharedTransform,
+      moduleNameMapper: sharedModuleMapper,
+      testMatch: ["<rootDir>/_tests_/unit/**/*.test.ts"],
     },
     {
-      displayName:     'integration',
-      testMatch:       ['**/__tests__/integration/**/*.test.ts'],
-      testEnvironment: 'node',
-      testTimeout:     30_000,
+      displayName: "integration",
+      testEnvironment: "node",
+      transform: sharedTransform,
+      moduleNameMapper: sharedModuleMapper,
+      testMatch: ["<rootDir>/_tests_/integration/**/*.test.ts"],
+    },
+    {
+      displayName: "security",
+      testEnvironment: "node",
+      transform: sharedTransform,
+      moduleNameMapper: sharedModuleMapper,
+      testMatch: ["<rootDir>/_tests_/security/**/*.test.ts"],
     },
   ],
 };
 
 export default config;
-
-// package.json scripts to add:
-// "test":             "jest",
-// "test:unit":        "jest --testPathPattern=unit",
-// "test:integration": "jest --testPathPattern=integration",

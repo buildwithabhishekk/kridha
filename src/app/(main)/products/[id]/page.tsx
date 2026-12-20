@@ -11,7 +11,6 @@ import {
   MapPin,
   Shield,
   Clock,
-  Package,
   Tag,
   ChevronDown,
   ChevronUp,
@@ -97,13 +96,14 @@ const DUMMY_REVIEWS: Review[] = [
   },
 ];
 
-function displayMinQty(value: number) {
-  return Number.isInteger(value) ? value : Math.floor(value);
-}
-
 // ── Deal countdown ─────────────────────────────────────────────────────────
 function DealCountdown({ expiresAt }: { expiresAt: Date }) {
-  const ms = new Date(expiresAt).getTime() - Date.now();
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
+  const ms = new Date(expiresAt).getTime() - now;
   if (ms <= 0) return null;
   const h = Math.floor(ms / 3600000);
   const m = Math.floor((ms % 3600000) / 60000);
@@ -293,7 +293,7 @@ export default function ProductDetailPage({
   const effectiveWin = selectedWin || product?.pickupWindows?.[0]?.id || "";
 
   // ── Price calculation ─────────────────────────────────────────────────
-  const { unitPrice, discountedUnitPrice, totalPrice, activeTier } =
+  const { unitPrice, discountedUnitPrice, totalPrice } =
     useMemo(() => {
       if (!product?.priceTiers?.length)
         return {
@@ -351,32 +351,31 @@ export default function ProductDetailPage({
     enabled: !!id,
   });
 
-  const [isFaved, setIsFaved] = useState(false);
-  const [savedProductId, setSavedProductId] = useState<string | null>(null);
+  const [favOverride, setFavOverride] = useState<{
+    isSaved: boolean;
+    savedId: string | null;
+  } | null>(null);
 
-  // Sync when query loads (use useEffect)
-  useEffect(() => {
-    if (savedCheck) {
-      setIsFaved(savedCheck.isSaved);
-      setSavedProductId(savedCheck.savedId);
-    }
-  }, [savedCheck]);
+  const isFaved = favOverride?.isSaved ?? savedCheck?.isSaved ?? false;
+  const savedProductId =
+    favOverride !== null ? favOverride.savedId : (savedCheck?.savedId ?? null);
 
   const toggleFav = useMutation({
     mutationFn: () => {
       if (isFaved && savedProductId) {
-        return api.delete(`/saved/${savedProductId}`); // uses SavedProduct.id
+        return api.delete(`/saved/${savedProductId}`);
       }
       return api.post("/saved", { productId: id, type: "FAVOURITE" });
     },
     onSuccess: (res) => {
       if (!isFaved) {
-        // Just saved — store the new savedProduct.id for future delete
-        setSavedProductId(res.data.data?.id ?? null);
+        setFavOverride({
+          isSaved: true,
+          savedId: res.data.data?.saved?.id ?? res.data.data?.id ?? null,
+        });
       } else {
-        setSavedProductId(null);
+        setFavOverride({ isSaved: false, savedId: null });
       }
-      setIsFaved((p) => !p);
       qc.invalidateQueries({ queryKey: ["saved-check", id] });
     },
     onError: () => {},
@@ -920,7 +919,7 @@ ${expired ? "opacity-40 cursor-not-allowed" : ""}
               {pickupDate === new Date().toISOString().slice(0, 10) &&
                 new Date().getHours() >= 19 && (
                   <p className="text-label-xs text-amber-600 dark:text-amber-400">
-                    ⚠️ It's late — confirm the seller still accepts same-day
+                    ⚠️ It&apos;s late — confirm the seller still accepts same-day
                     pickup.
                   </p>
                 )}

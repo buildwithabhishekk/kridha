@@ -1,38 +1,37 @@
-import { getTranslations } from "next-intl/server";
 import Link from "next/link";
-import { ShieldCheck, BadgeCheck, Lock } from "lucide-react";
 import Image from "next/image";
+import { ShieldCheck, BadgeCheck, Lock } from "lucide-react";
 
 const PLATFORM_LINKS = [
   { label: "Browse Products", href: "/products" },
-  { label: "Become a Seller", href: "/seller/register" },
-  { label: "Track Your Order", href: "/orders" },
+  { label: "Become a Seller", href: "/seller-registration" },
+  { label: "My Orders", href: "/profile/orders" },
+  { label: "System Health", href: "/health" },
 ];
 
-const SUPPORT_LINKS = [
-  { label: "Help Centre", href: "/help" },
-  { label: "FAQs", href: "/faq" },
-  { label: "Contact", href: "mailto:support@kridha.in" },
+const PROJECT_LINKS = [
+  { label: "Engineering", href: "/engineering" },
+  { label: "Our Story", href: "/our-story" },
+  { label: "Help & FAQs", href: "/support" },
 ];
 
-const LEGAL_LINKS = [
-  { label: "Privacy", href: "/privacy" },
-  { label: "Terms", href: "/terms" },
-  { label: "Refund Policy", href: "/refund-policy" },
+const CREATOR_LINKS = [
+  { label: "GitHub", href: "https://github.com/buildwithabhishekk", external: true },
+  { label: "Portfolio", href: "https://buildwithabhishekk.vercel.app/", external: true },
+  { label: "LinkedIn", href: "https://www.linkedin.com/in/abhishekkumar878/", external: true },
+  { label: "Email", href: "mailto:buildwithabhishek.k@gmail.com", external: false },
 ];
 
 const TRUST_STRIP = [
   { icon: Lock, label: "Secure Payments via Razorpay" },
-  { icon: BadgeCheck, label: "Verified Sellers" },
-  { icon: ShieldCheck, label: "Buyer Protection" },
+  { icon: BadgeCheck, label: "Verified Local Suppliers" },
+  { icon: ShieldCheck, label: "Server-Verified Transactions" },
 ];
 
 export async function Footer() {
-  const t = await getTranslations("footer");
-
   return (
     <footer className="bg-background-dark dark:bg-[#080909] border-t border-border-dark">
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-14 pb-10">
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-12 pb-8">
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-8 lg:gap-10">
           {/* Col 1 — Brand */}
           <div className="col-span-2 sm:col-span-1">
@@ -42,11 +41,11 @@ export async function Footer() {
                 alt="Kridha"
                 height={32}
                 width={120}
-                className="hidden md:block"
               />
             </Link>
-            <p className="text-label-sm text-muted-dark leading-relaxed max-w-[200px]">
-              Buy directly from trusted local suppliers.
+            <p className="text-label-sm text-muted-dark leading-relaxed max-w-[220px]">
+              Hyperlocal B2B + B2C self-pickup marketplace for kirana owners and
+              trusted local suppliers.
             </p>
           </div>
 
@@ -60,7 +59,7 @@ export async function Footer() {
                 <li key={label}>
                   <Link
                     href={href}
-                    className="text-label-sm text-text-dark/80 hover:text-kridha-primary transition-colors duration-150"
+                    className="text-label-sm text-text-dark/80 hover:text-kridha-primary transition-colors"
                   >
                     {label}
                   </Link>
@@ -69,17 +68,17 @@ export async function Footer() {
             </ul>
           </div>
 
-          {/* Col 3 — Support */}
+          {/* Col 3 — Project */}
           <div>
             <p className="text-[10px] font-bold text-muted-dark uppercase tracking-widest mb-4">
-              Support
+              Project
             </p>
             <ul className="flex flex-col gap-2.5">
-              {SUPPORT_LINKS.map(({ label, href }) => (
+              {PROJECT_LINKS.map(({ label, href }) => (
                 <li key={label}>
                   <Link
                     href={href}
-                    className="text-label-sm text-text-dark/80 hover:text-kridha-primary transition-colors duration-150"
+                    className="text-label-sm text-text-dark/80 hover:text-kridha-primary transition-colors"
                   >
                     {label}
                   </Link>
@@ -88,20 +87,22 @@ export async function Footer() {
             </ul>
           </div>
 
-          {/* Col 4 — Legal */}
+          {/* Col 4 — Built By */}
           <div>
             <p className="text-[10px] font-bold text-muted-dark uppercase tracking-widest mb-4">
-              Legal
+              @buildwithabhishekK
             </p>
             <ul className="flex flex-col gap-2.5">
-              {LEGAL_LINKS.map(({ label, href }) => (
+              {CREATOR_LINKS.map(({ label, href, external }) => (
                 <li key={label}>
-                  <Link
+                  <a
                     href={href}
-                    className="text-label-sm text-text-dark/80 hover:text-kridha-primary transition-colors duration-150"
+                    target={external ? "_blank" : undefined}
+                    rel={external ? "noopener noreferrer" : undefined}
+                    className="text-label-sm text-text-dark/80 hover:text-kridha-primary transition-colors"
                   >
                     {label}
-                  </Link>
+                  </a>
                 </li>
               ))}
             </ul>
@@ -109,7 +110,7 @@ export async function Footer() {
         </div>
 
         {/* Trust strip */}
-        <div className="mt-5 pt-6 border-t border-border-dark flex flex-wrap items-center justify-center gap-x-6 gap-y-2">
+        <div className="mt-8 pt-6 border-t border-border-dark flex flex-wrap items-center justify-center gap-x-6 gap-y-2">
           {TRUST_STRIP.map(({ icon: Icon, label }) => (
             <div key={label} className="flex items-center gap-1.5">
               <Icon className="w-3.5 h-3.5 text-kridha-primary flex-shrink-0" />
@@ -122,24 +123,20 @@ export async function Footer() {
       {/* Bottom bar */}
       <div className="border-t border-border-dark">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-3">
-          <p className="text-label-sm text-muted-dark order-2 sm:order-1">
-            © {new Date().getFullYear()} Kridha Technologies Pvt. Ltd.
+          <p className="text-label-sm text-muted-dark">
+            © {new Date().getFullYear()} Kridha · Built by{" "}
+            <a
+              href="https://buildwithabhishekk.vercel.app/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-kridha-primary hover:underline"
+            >
+              @buildwithabhishekK
+            </a>
           </p>
-
-          <div className="flex items-center gap-4 order-1 sm:order-2">
-            {LEGAL_LINKS.map(({ label, href }) => (
-              <Link
-                key={label}
-                href={href}
-                className="text-label-sm text-muted-dark hover:text-text-dark transition-colors duration-150"
-              >
-                {label}
-              </Link>
-            ))}
-            <span className="text-label-sm text-muted-dark">
-              Made in India 🇮🇳
-            </span>
-          </div>
+          <span className="text-label-sm text-muted-dark">
+            Made in India
+          </span>
         </div>
       </div>
     </footer>

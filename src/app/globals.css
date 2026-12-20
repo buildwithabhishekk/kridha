@@ -1,8 +1,5 @@
 /* globals.css for Kridha — Next.js 16, Tailwind 3.4.1, Hindi-first */
 
-/* Import Inter & Noto Sans Devanagari (display swap for FCP) */
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400..700&family=Noto+Sans+Devanagari:wght@400..700&display=swap');
-
 /* Tailwind layers */
 @tailwind base;
 @tailwind components;
@@ -10,7 +7,7 @@
 
 /* === CSS Variables === */
 :root {
-  --font-sans: 'Inter', 'Noto Sans Devanagari', ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-inter), var(--font-devanagari), ui-sans-serif, system-ui, sans-serif;
   --color-bg: #F9FAFB;
   --color-surface: #FFFFFF;
   --color-text: #111827;

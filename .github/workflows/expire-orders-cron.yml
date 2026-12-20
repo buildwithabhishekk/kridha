@@ -1,0 +1,19 @@
+# Free-tier 15-minute order expiry + no-show cron supplement for Vercel Hobby
+# (Vercel Hobby cron only runs once/day; configure APP_URL and CRON_SECRET repo secrets).
+name: Expire Orders Cron
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+jobs:
+  expire-orders:
+    if: ${{ secrets.APP_URL != '' && secrets.CRON_SECRET != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger /api/cron/expire-orders
+        run: |
+          curl --fail-with-body --silent --show-error --max-time 25 \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+            "${{ secrets.APP_URL }}/api/cron/expire-orders"

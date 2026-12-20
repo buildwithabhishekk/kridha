@@ -9,8 +9,9 @@
     "start": "next start",
     "lint": "eslint",
     "test": "jest",
-    "test:unit": "jest tests/unit",
-    "test:integration": "jest tests/integration"
+    "test:unit": "jest --selectProjects unit",
+    "test:integration": "jest --selectProjects integration",
+    "test:security": "jest --selectProjects security"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
@@ -22,7 +23,8 @@
     "@radix-ui/react-accordion": "^1.2.12",
     "@radix-ui/react-dialog": "^1.1.15",
     "@radix-ui/react-slot": "^1.2.4",
-    "@sentry/nextjs": "^10.47.0",
+    "@opentelemetry/api": "^1.9.0",
+    "@vercel/otel": "^2.0.0",
     "@tanstack/react-query": "^5.90.21",
     "@tanstack/react-virtual": "^3.13.23",
     "@types/bcrypt": "^6.0.0",
@@ -37,7 +39,7 @@
     "clsx": "^2.1.1",
     "critters": "^0.0.23",
     "cuid": "^3.0.0",
-    "framer-motion": "^12.38.0",
+    "dotenv": "^16.4.7",
     "jsonwebtoken": "^9.0.3",
     "lucide-react": "^1.7.0",
     "next": "16.1.6",
