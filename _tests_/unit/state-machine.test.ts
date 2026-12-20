@@ -3,7 +3,20 @@ import {
   isTerminal,
   isCancellable,
 } from "@/lib/state-machine";
+import { AppError } from "@/lib/errors";
 import { OrderStatus } from "@prisma/client";
+
+function expectInvalidTransition(from: OrderStatus, to: OrderStatus) {
+  let caught: unknown;
+  try {
+    validateTransition(from, to);
+  } catch (err) {
+    caught = err;
+  }
+  expect(caught).toBeInstanceOf(AppError);
+  expect((caught as AppError).code).toBe("INVALID_TRANSITION");
+  expect((caught as AppError).statusCode).toBe(409);
+}
 
 describe("validateTransition", () => {
   it("allows PENDING → CONFIRMED", () =>
@@ -13,6 +26,10 @@ describe("validateTransition", () => {
   it("allows CONFIRMED → AWAITING_PAYMENT", () =>
     expect(() =>
       validateTransition("CONFIRMED", "AWAITING_PAYMENT"),
+    ).not.toThrow());
+  it("allows AWAITING_PAYMENT → CONFIRMED (expired payment link recovery)", () =>
+    expect(() =>
+      validateTransition("AWAITING_PAYMENT", "CONFIRMED"),
     ).not.toThrow());
   it("allows CONFIRMED → CANCELLED", () =>
     expect(() => validateTransition("CONFIRMED", "CANCELLED")).not.toThrow());
@@ -29,26 +46,16 @@ describe("validateTransition", () => {
       validateTransition("READY_FOR_OTP_VERIFICATION", "DISPUTED"),
     ).not.toThrow());
 
-  it("throws on COMPLETED → any", () =>
-    expect(() => validateTransition("COMPLETED", "PENDING")).toThrow(
-      "INVALID_TRANSITION",
-    ));
-  it("throws on CANCELLED → any", () =>
-    expect(() => validateTransition("CANCELLED", "CONFIRMED")).toThrow(
-      "INVALID_TRANSITION",
-    ));
-  it("throws on DISPUTED → any", () =>
-    expect(() => validateTransition("DISPUTED", "COMPLETED")).toThrow(
-      "INVALID_TRANSITION",
-    ));
-  it("throws on PENDING → COMPLETED (skip)", () =>
-    expect(() => validateTransition("PENDING", "COMPLETED")).toThrow(
-      "INVALID_TRANSITION",
-    ));
-  it("throws on AWAITING_PAYMENT → CONFIRMED", () =>
-    expect(() => validateTransition("AWAITING_PAYMENT", "CONFIRMED")).toThrow(
-      "INVALID_TRANSITION",
-    ));
+  it("throws INVALID_TRANSITION on COMPLETED → any", () =>
+    expectInvalidTransition("COMPLETED", "PENDING"));
+  it("throws INVALID_TRANSITION on CANCELLED → any", () =>
+    expectInvalidTransition("CANCELLED", "CONFIRMED"));
+  it("throws INVALID_TRANSITION on DISPUTED → any", () =>
+    expectInvalidTransition("DISPUTED", "COMPLETED"));
+  it("throws INVALID_TRANSITION on PENDING → COMPLETED (skip)", () =>
+    expectInvalidTransition("PENDING", "COMPLETED"));
+  it("throws INVALID_TRANSITION on AWAITING_PAYMENT → COMPLETED (skip OTP)", () =>
+    expectInvalidTransition("AWAITING_PAYMENT", "COMPLETED"));
 
   it("error contains currentStatus in meta", () => {
     try {
