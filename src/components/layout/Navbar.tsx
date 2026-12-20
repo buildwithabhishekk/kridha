@@ -3,13 +3,15 @@ import { useTranslations } from "next-intl";
 import { usePathname } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
-import { Menu, X, ShoppingCart } from "lucide-react";
+import { Menu, ShoppingCart } from "lucide-react";
 import { useState } from "react";
 import { LanguageToggle } from "@/components/shared/LanguageToggle";
 import { ThemeToggle } from "@/components/shared/ThemeToggle";
 import { Button } from "@/components/ui/Button";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLogin } from "@/hooks/useLogin";
+import { AUTH_QUERY_KEY } from "@/hooks/useAuth";
+import { stopTokenRefresher } from "@/lib/tokenRefresher";
 
 
 export function Navbar() {
@@ -70,8 +72,10 @@ export function Navbar() {
                   variant="outline"
                   size="sm"
                   onClick={async () => {
-                    await fetch("/api/auth/logout", { method: "POST" });
-                    queryClient.invalidateQueries({ queryKey: ["auth"] });
+                    await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
+                    stopTokenRefresher();
+                    queryClient.setQueryData(AUTH_QUERY_KEY, null);
+                    queryClient.clear();
                   }}
                 >
                   Logout
@@ -127,8 +131,11 @@ export function Navbar() {
                       variant="outline"
                       size="sm"
                       onClick={async () => {
-                        await fetch("/api/auth/logout", { method: "POST" });
-                        window.location.reload(); // simple + effective
+                        await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
+                        stopTokenRefresher();
+                        queryClient.setQueryData(AUTH_QUERY_KEY, null);
+                        queryClient.clear();
+                        window.location.reload();
                       }}
                     >
                       Logout

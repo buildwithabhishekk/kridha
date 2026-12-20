@@ -3,7 +3,7 @@
     import { useState, useRef, useCallback } from 'react';
     import { useRouter } from 'next/navigation';
     import { useTranslations } from 'next-intl';
-    import { useForm } from 'react-hook-form';
+    import { useForm, useWatch } from 'react-hook-form';
     import { zodResolver } from '@hookform/resolvers/zod';
     import Link from 'next/link';
     import { Input } from '@/components/ui/Input';
@@ -280,7 +280,7 @@
         const {
             register,
             handleSubmit,
-            watch,
+            control,
             setValue,
             trigger,
             formState: { errors },
@@ -289,7 +289,8 @@
             defaultValues: { businessType: 'INDIVIDUAL' },
         });
 
-        const businessType = watch('businessType');
+        const formValues = useWatch({ control });
+        const businessType = formValues.businessType;
 
         // ── Step field map for per-step validation ───────────────────────────────
         const STEP_FIELDS: (keyof RegisterAsSellerInput)[][] = [
@@ -401,7 +402,7 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(values),
                 });
-                const data = await res.json();
+                await res.json().catch(() => null);
 
                 if (res.status === 401) {
                     router.push('/login?redirect=/seller-registration');
@@ -697,10 +698,10 @@
                                         <p className="text-label-md font-semibold text-kridha-primary">{tSeller('STORE_DETAILS_SECTION')}</p>
                                     </div>
                                     <div className="px-4 py-3 space-y-2">
-                                        <SummaryRow label={tSeller('FIELD_NAME')} value={watch('storeName')} />
-                                        <SummaryRow label={tSeller('FIELD_ADDRESS')} value={`${watch('street')}, ${watch('city')}, ${watch('state')} - ${watch('pincode')}`} />
+                                        <SummaryRow label={tSeller('FIELD_NAME')} value={formValues.storeName} />
+                                        <SummaryRow label={tSeller('FIELD_ADDRESS')} value={`${formValues.street ?? ''}, ${formValues.city ?? ''}, ${formValues.state ?? ''} - ${formValues.pincode ?? ''}`} />
                                         <SummaryRow label={tSeller('FIELD_BUSINESS_TYPE')} value={BUSINESS_TYPES.find(b => b.value === businessType)?.[lang === 'hi' ? 'hi' : 'en']} />
-                                        <SummaryRow label="PAN" value={watch('panNo')} />
+                                        <SummaryRow label="PAN" value={formValues.panNo} />
                                     </div>
                                 </div>
 
@@ -710,10 +711,10 @@
                                         <p className="text-label-md font-semibold text-kridha-primary">{tSeller('BANK_DETAILS_SECTION')}</p>
                                     </div>
                                     <div className="px-4 py-3 space-y-2">
-                                        <SummaryRow label={tSeller('accountHolderName')} value={watch('accountHolderName')} />
-                                        <SummaryRow label={tSeller('accountNumber')} value={`****${watch('accountNumber')?.slice(-4)}`} />
-                                        <SummaryRow label={tSeller('ifscCode')} value={watch('ifscCode')} />
-                                        <SummaryRow label={tSeller('bankName')} value={watch('bankName')} />
+                                        <SummaryRow label={tSeller('accountHolderName')} value={formValues.accountHolderName} />
+                                        <SummaryRow label={tSeller('accountNumber')} value={`****${formValues.accountNumber?.slice(-4) ?? ''}`} />
+                                        <SummaryRow label={tSeller('ifscCode')} value={formValues.ifscCode} />
+                                        <SummaryRow label={tSeller('bankName')} value={formValues.bankName} />
                                     </div>
                                 </div>
 

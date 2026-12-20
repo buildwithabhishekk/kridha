@@ -1,33 +1,50 @@
-'use client';
+/**
+ * Role-based client guard that redirects inside `useEffect` (never during render).
+ */
 
-import { useRouter } from 'next/navigation';
-import { useAuth } from '@/hooks/useAuth';
-import { SkeletonCard } from '@/components/ui/Skeleton';
-import type { Role } from '@/types/dashboard';
+"use client";
 
+import { useEffect } from "react";
+import { useRouter } from "next/navigation";
+import { useAuth } from "@/hooks/useAuth";
+import { SkeletonCard } from "@/components/ui/Skeleton";
+import type { Role } from "@/types/dashboard";
+
+// Props accepted by `RoleGuard`.
 interface RoleGuardProps {
-    children: React.ReactNode;
-    role: Role;
-    redirectTo?: string;
+  children: React.ReactNode;
+  role: Role;
+  redirectTo?: string;
 }
 
-export function RoleGuard({ children, role, redirectTo = '/dashboard' }: RoleGuardProps) {
-    const { user, loading } = useAuth();
-    const router = useRouter();
+/**
+ * Renders children only when the signed-in user holds `role`; otherwise redirects cleanly.
+ */
+export function RoleGuard({
+  children,
+  role,
+  redirectTo = "/profile/dashboard",
+}: RoleGuardProps) {
+  const { user, loading } = useAuth();
+  const router = useRouter();
+  const hasAccess = Boolean(user && user.roles.includes(role));
 
-    if (loading) {
-        return (
-            <div className="space-y-6">
-                <SkeletonCard />
-                <SkeletonCard />
-            </div>
-        );
+  useEffect(() => {
+    if (!loading && !hasAccess) {
+      router.replace(redirectTo);
     }
+  }, [loading, hasAccess, router, redirectTo]);
 
-    if (!user || !user.roles.includes(role)) {
-        router.replace(redirectTo);
-        return null;
-    }
+  if (loading) {
+    return (
+      <div className="space-y-6">
+        <SkeletonCard />
+        <SkeletonCard />
+      </div>
+    );
+  }
 
-    return <>{children}</>;
+  if (!hasAccess) return null;
+
+  return <>{children}</>;
 }

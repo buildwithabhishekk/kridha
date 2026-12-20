@@ -78,6 +78,7 @@ export default function ResetPinPage() {
                     phone,
                     otp: values.otp,
                     newPin: values.newPin,
+                    confirmPin: values.confirmPin,
                 }),
             });
             if (res.ok) {

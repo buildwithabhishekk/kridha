@@ -12,6 +12,14 @@ import { LoginInput, LoginSchema, SignupInput, SignupSchema } from '@/schemas';
 import { api } from '@/lib/api';
 import { useQueryClient } from '@tanstack/react-query';
 import toast from '@/lib/toastNotifications';
+import { AUTH_QUERY_KEY } from '@/hooks/useAuth';
+import { startTokenRefresher } from '@/lib/tokenRefresher';
+
+/** Restricts post-login redirects strictly to same-origin relative paths (blocks `//evil.com`). */
+function safeRedirect(raw: string | null, fallback = '/profile/dashboard'): string {
+    if (!raw) return fallback;
+    return raw.startsWith('/') && !raw.startsWith('//') && !raw.startsWith('/\\') ? raw : fallback;
+}
 
 export default function AuthPage() {
     const t = useTranslations('auth');
@@ -38,8 +46,7 @@ export default function AuthPage() {
 
     // FIX: decode redirect URL and clamp to safe same-origin paths only.
     // Never redirect to an external URL — prevents open-redirect attacks.
-    const rawRedirect = searchParams.get('redirect') ?? '/profile/dashboard';
-    const redirectUrl = rawRedirect.startsWith('/') ? rawRedirect : '/profile/dashboard';
+    const redirectUrl = safeRedirect(searchParams.get('redirect'));
 
     // ── Login ─────────────────────────────────────────────────────────────────
     async function handleLogin(values: LoginInput) {
@@ -47,7 +54,8 @@ export default function AuthPage() {
         setLoading(true);
         try {
             await api.post('/auth/login', { phone: values.phone, pin: values.pin });
-            await qc.invalidateQueries({ queryKey: ['me'] });
+            startTokenRefresher();
+            await qc.invalidateQueries({ queryKey: AUTH_QUERY_KEY });
             toast.success("Welcome Back to KRIDHA!!!")
             router.push(redirectUrl);
         } catch (err) {
@@ -86,7 +94,8 @@ export default function AuthPage() {
             await api.post('/auth/login', { phone: values.phone, pin: values.pin });
             // Invalidate stale ['me'] cache before navigating — prevents AuthGuard
             // from reading a null user from a previous failed attempt.
-            await qc.invalidateQueries({ queryKey: ['me'] });
+            startTokenRefresher();
+            await qc.invalidateQueries({ queryKey: AUTH_QUERY_KEY });
             toast.success("Welcome to Kridha !!!")
 
             router.push(redirectUrl);
