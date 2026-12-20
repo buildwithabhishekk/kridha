@@ -2,7 +2,6 @@ import { Metadata } from 'next';
 import { Navbar } from '@/components/layout/Navbar';
 import { Footer } from '@/components/layout/Footer';
 import { HeroSection } from '@/components/home/HeroSection';
-import { DealsSection } from '@/components/home/DealsSection';
 import { HowItWorks } from '@/components/home/HowItWorks';
 import { WhyKridha } from '@/components/home/WhyKridha';
 import { TestimonialsSection } from '@/components/home/TestimonialsSection';
@@ -18,7 +17,6 @@ export default function HomePage() {
       <main>
         <Navbar />
         <HeroSection />
-        {/* <DealsSection /> */}
         <HowItWorks />
         <WhyKridha />
         <TestimonialsSection />
