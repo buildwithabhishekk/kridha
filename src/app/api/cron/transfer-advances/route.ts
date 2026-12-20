@@ -1,46 +1,67 @@
-// Runs at 8 PM daily.
-// 1. Moves PENDING payouts for COMPLETED SubOrders → PROCESSING.
-// 2. Creates payout records for no-show SubOrders (seller keeps advance).
-// ─────────────────────────────────────────────────────────────────────────────
+/**
+ * GET / POST /api/cron/transfer-advances
+ * Vercel Cron invokes `GET` with `Authorization: Bearer <CRON_SECRET>`.
+ * 1. Moves PENDING payouts for COMPLETED SubOrders → PROCESSING.
+ * 2. Creates idempotent seller payouts for no-show SubOrders (`cancelledBy: "CRON"`).
+ */
 
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { logger } from "@/lib/logger";
+import { verifyCronAuth } from "@/lib/cronAuth";
+import { handleError } from "@/lib/handleError";
 
-export async function POST() {
-  // 1. Batch payouts: PENDING → PROCESSING
-  const batch = await prisma.payout.updateMany({
-    where: {
-      status: "PENDING",
-      subOrder: { status: "COMPLETED" },
-    },
-    data: { status: "PROCESSING", processedAt: new Date() },
-  });
+async function run(req: NextRequest) {
+  try {
+    verifyCronAuth(req);
 
-  // 2. No-show cancellations: advance stays with seller — create payout if not already present
-  const noShowSubs = await prisma.subOrder.findMany({
-    where: {
-      status: "CANCELLED",
-      cancelledBy: "CRON",
-      payout: null,
-      advanceAmount: { gt: 0 },
-    },
-  });
-
-  let noShowPayouts = 0;
-  for (const sub of noShowSubs) {
-    await prisma.payout.create({
-      data: {
-        subOrderId: sub.id,
-        sellerId: sub.sellerId,
-        amount: sub.advanceAmount,
-        status: "PROCESSING",
-        processedAt: new Date(),
+    const now = new Date();
+    const batch = await prisma.payout.updateMany({
+      where: {
+        status: "PENDING",
+        subOrder: { status: "COMPLETED" },
       },
+      data: { status: "PROCESSING", processedAt: now },
     });
-    noShowPayouts++;
-  }
 
-  logger.info({ batch: batch.count, noShowPayouts }, "cron:transfer-advances");
-  return NextResponse.json({ processing: batch.count, noShowPayouts });
+    const noShowSubs = await prisma.subOrder.findMany({
+      where: {
+        status: "CANCELLED",
+        cancelledBy: "CRON",
+        payout: null,
+        advanceAmount: { gt: 0 },
+      },
+      select: { id: true, sellerId: true, advanceAmount: true },
+    });
+
+    let noShowPayouts = 0;
+    if (noShowSubs.length > 0) {
+      // skipDuplicates ensures concurrent cron triggers never fail on Payout.subOrderId @unique
+      const created = await prisma.payout.createMany({
+        data: noShowSubs.map((sub) => ({
+          subOrderId: sub.id,
+          sellerId: sub.sellerId,
+          amount: sub.advanceAmount,
+          status: "PROCESSING" as const,
+          processedAt: now,
+        })),
+        skipDuplicates: true,
+      });
+      noShowPayouts = created.count;
+    }
+
+    logger.info(
+      { processing: batch.count, noShowPayouts },
+      "cron.transfer_advances",
+    );
+    return NextResponse.json({
+      success: true,
+      data: { processing: batch.count, noShowPayouts },
+    });
+  } catch (err) {
+    return handleError(err);
+  }
 }
+
+export const GET = run;
+export const POST = run;

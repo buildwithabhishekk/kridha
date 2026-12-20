@@ -2,12 +2,13 @@ import { prisma } from "@/lib/db";
 import { ERR } from "@/lib/errors";
 import { requireRole } from "@/lib/get-user";
 import { handleError } from "@/lib/handleError";
+import { cacheInvalidate } from "@/lib/redis";
 import { hasTimeOverlap, toMinutes } from "@/lib/window-validator";
 import { EditPickupWindowSchema } from "@/schemas";
 import { Role } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
 
-const DAY_MAP2: Record<string, number> = {
+const DAY_MAP: Record<string, number> = {
   MON: 1,
   TUE: 2,
   WED: 3,
@@ -16,6 +17,15 @@ const DAY_MAP2: Record<string, number> = {
   SAT: 6,
   SUN: 7,
 };
+const REVERSE_DAY_MAP = [
+  "MON",
+  "TUE",
+  "WED",
+  "THU",
+  "FRI",
+  "SAT",
+  "SUN",
+] as const;
 
 export async function PATCH(
   req: NextRequest,
@@ -40,7 +50,7 @@ export async function PATCH(
       const finalStart = body.startTime ?? existingWindow.startTime;
       const finalEnd = body.endTime ?? existingWindow.endTime;
       const finalDays = body.daysActive
-        ? body.daysActive.map((d) => DAY_MAP2[d])
+        ? body.daysActive.map((d) => DAY_MAP[d])
         : existingWindow.daysActive;
 
       const newStart = toMinutes(finalStart);
@@ -54,7 +64,7 @@ export async function PATCH(
         where: {
           sellerId: user.userId,
           deletedAt: null,
-          id: { not: id }, //exclude self
+          id: { not: id },
           daysActive: { hasSome: finalDays },
         },
         select: {
@@ -79,16 +89,21 @@ export async function PATCH(
           ...(body.labelHi !== undefined && { labelHi: body.labelHi }),
           ...(body.startTime !== undefined && { startTime: body.startTime }),
           ...(body.endTime !== undefined && { endTime: body.endTime }),
-          ...(body.daysActive !== undefined && {
-            daysActive: finalDays,
-          }),
+          ...(body.daysActive !== undefined && { daysActive: finalDays }),
         },
       });
     });
 
+    await cacheInvalidate.pickupWindows(user.userId);
+
     return NextResponse.json({
       success: true,
-      data: { pickupWindow: updated },
+      data: {
+        pickupWindow: {
+          ...updated,
+          daysActive: updated.daysActive.map((d) => REVERSE_DAY_MAP[d - 1]),
+        },
+      },
     });
   } catch (err) {
     return handleError(err);
@@ -103,30 +118,32 @@ export async function DELETE(
     const user = await requireRole(req, Role.SELLER);
     const { id } = await params;
 
-    const window = await prisma.pickupWindow.findFirst({
-      where: {
-        id,
-        sellerId: user.userId,
-        deletedAt: null,
-      },
-    });
-    if (!window) throw ERR.PICKUP_WINDOW_NOT_FOUND;
+    await prisma.$transaction(async (tx) => {
+      const window = await tx.pickupWindow.findFirst({
+        where: {
+          id,
+          sellerId: user.userId,
+          deletedAt: null,
+        },
+      });
+      if (!window) throw ERR.PICKUP_WINDOW_NOT_FOUND;
 
-    // Cannot deleted the active window
-    const activeCount = await prisma.pickupWindow.count({
-      where: {
-        sellerId: user.userId,
-        deletedAt: null,
-      },
-    });
-    if (activeCount <= 1) throw ERR.LAST_PICKUP_WINDOW;
+      const activeCount = await tx.pickupWindow.count({
+        where: {
+          sellerId: user.userId,
+          deletedAt: null,
+        },
+      });
+      if (activeCount <= 1) throw ERR.LAST_PICKUP_WINDOW;
 
-    await prisma.pickupWindow.update({
-      where: { id },
-      data: {
-        deletedAt: new Date(),
-      },
+      await tx.pickupWindow.update({
+        where: { id },
+        data: { deletedAt: new Date() },
+      });
     });
+
+    await cacheInvalidate.pickupWindows(user.userId);
+
     return NextResponse.json({
       success: true,
       message: "Pickup window removed.",

@@ -2,6 +2,7 @@ import { prisma } from "@/lib/db";
 import { ERR } from "@/lib/errors";
 import { requireRole } from "@/lib/get-user";
 import { handleError } from "@/lib/handleError";
+import { cacheInvalidate } from "@/lib/redis";
 import { hasTimeOverlap, toMinutes } from "@/lib/window-validator";
 import { AddPickupWindowSchema } from "@/schemas";
 import { Role } from "@prisma/client";
@@ -103,8 +104,18 @@ export async function POST(req: NextRequest) {
       });
     });
 
+    await cacheInvalidate.pickupWindows(user.userId);
+
     return NextResponse.json(
-      { success: true, data: { pickupWindow: window } },
+      {
+        success: true,
+        data: {
+          pickupWindow: {
+            ...window,
+            daysActive: window.daysActive.map((d) => REVERSE_DAY_MAP[d - 1]),
+          },
+        },
+      },
       { status: 201 },
     );
   } catch (err) {
