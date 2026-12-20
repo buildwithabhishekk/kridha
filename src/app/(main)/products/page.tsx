@@ -1,10 +1,13 @@
 "use client";
 
-// Buyer product feed — search, filter by category/price/brand/deal,
-// sort by distance/price, infinite scroll with "Load more" fallback,
-// low-connectivity safe (staleTime + gcTime), TanStack Virtual ready.
+/**
+ * Buyer product catalog with URL-persisted filters (`useSearchParams` + `router.replace`).
+ * Refreshing or sharing the page preserves search query, category, sort, radius,
+ * price bounds, brand toggle, and deal toggle seamlessly.
+ */
 
-import { useState, useRef, useEffect } from "react";
+import { Suspense, useState, useEffect, useMemo, useCallback } from "react";
+import { useRouter, useSearchParams, usePathname } from "next/navigation";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import {
   Search,
@@ -14,13 +17,13 @@ import {
   ChevronDown,
   Package2,
   WifiOff,
+  RotateCcw,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { useLangStore } from "@/stores/langStore";
 import { useGeolocation, GORAKHPUR_FALLBACK } from "@/hooks/useGeolocation";
 import { ProductCard } from "@/components/product/ProductCard";
 
-// ── Types ─────────────────────────────────────────────────────────────────
 interface PriceTier {
   minQty: number;
   maxQty: number | null;
@@ -57,24 +60,42 @@ interface Page {
   meta: { page: number; limit: number; total: number; hasMore: boolean };
 }
 
-// ── Constants ─────────────────────────────────────────────────────────────
+interface FilterState {
+  q: string;
+  sortBy: "distance" | "price_asc" | "price_desc";
+  category?: string;
+  minPrice?: string;
+  maxPrice?: string;
+  radius: number;
+  isBranded: boolean;
+  dealActive: boolean;
+}
+
+const DEFAULT_RADIUS = 25;
+
 const CATEGORIES = [
   { v: "GRAINS", en: "Grains", hi: "अनाज" },
-  { v: "DAIRY", en: "Dairy", hi: "डेयरी" },
+  { v: "FLOUR", en: "Flour", hi: "आटा" },
   { v: "OIL", en: "Oil", hi: "तेल" },
+  { v: "PULSES", en: "Pulses", hi: "दालें" },
+  { v: "DAIRY", en: "Dairy", hi: "डेयरी" },
   { v: "SPICES", en: "Spices", hi: "मसाले" },
   { v: "VEGETABLES", en: "Vegetables", hi: "सब्जियां" },
   { v: "FRUITS", en: "Fruits", hi: "फल" },
-  { v: "PULSES", en: "Pulses", hi: "दालें" },
-  { v: "FLOUR", en: "Flour", hi: "आटा" },
   { v: "BEVERAGES", en: "Beverages", hi: "पेय" },
   { v: "OTHER", en: "Other", hi: "अन्य" },
 ];
-const SORT_OPTIONS = [
-  { v: "distance", en: "Nearest first", hi: "नज़दीक पहले" },
-  { v: "price_asc", en: "Price: Low → High", hi: "कम कीमत पहले" },
-  { v: "price_desc", en: "Price: High → Low", hi: "ज्यादा कीमत पहले" },
+
+const SORT_OPTIONS: Array<{
+  v: FilterState["sortBy"];
+  en: string;
+  hi: string;
+}> = [
+  { v: "distance", en: "Nearest First", hi: "नज़दीक पहले" },
+  { v: "price_asc", en: "Price: Low to High", hi: "कम कीमत पहले" },
+  { v: "price_desc", en: "Price: High to Low", hi: "ज्यादा कीमत पहले" },
 ];
+
 const CAT_EMOJI: Record<string, string> = {
   GRAINS: "🌾",
   DAIRY: "🥛",
@@ -88,195 +109,267 @@ const CAT_EMOJI: Record<string, string> = {
   OTHER: "📦",
 };
 
-// ── Filter sheet (mobile bottom drawer / desktop panel) ────────────────────
-function FilterPanel({
+function parseFiltersFromParams(sp: URLSearchParams): FilterState {
+  const rawSort = sp.get("sortBy");
+  const sortBy: FilterState["sortBy"] =
+    rawSort === "price_asc" || rawSort === "price_desc" ? rawSort : "distance";
+  const rawRadius = Number(sp.get("radius"));
+  const radius =
+    Number.isFinite(rawRadius) && rawRadius >= 1 && rawRadius <= 50
+      ? rawRadius
+      : DEFAULT_RADIUS;
+
+  return {
+    q: sp.get("q") ?? "",
+    sortBy,
+    category: sp.get("category") || undefined,
+    minPrice: sp.get("minPrice") || undefined,
+    maxPrice: sp.get("maxPrice") || undefined,
+    radius,
+    isBranded: sp.get("isBranded") === "true",
+    dealActive: sp.get("dealActive") === "true",
+  };
+}
+
+function buildSearchParams(f: FilterState): string {
+  const sp = new URLSearchParams();
+  if (f.q.trim()) sp.set("q", f.q.trim());
+  if (f.sortBy !== "distance") sp.set("sortBy", f.sortBy);
+  if (f.category) sp.set("category", f.category);
+  if (f.minPrice) sp.set("minPrice", f.minPrice);
+  if (f.maxPrice) sp.set("maxPrice", f.maxPrice);
+  if (f.radius !== DEFAULT_RADIUS) sp.set("radius", String(f.radius));
+  if (f.isBranded) sp.set("isBranded", "true");
+  if (f.dealActive) sp.set("dealActive", "true");
+  return sp.toString();
+}
+
+function SkeletonProduct() {
+  return (
+    <div className="bg-[var(--color-surface)] dark:bg-surface-dark border border-border-DEFAULT dark:border-border-dark rounded-xl overflow-hidden animate-pulse">
+      <div className="w-full aspect-[4/3] bg-gray-200 dark:bg-gray-700" />
+      <div className="p-3.5 space-y-2.5">
+        <div className="h-3 bg-gray-200 dark:bg-gray-700 rounded w-1/3" />
+        <div className="h-4 bg-gray-200 dark:bg-gray-700 rounded w-4/5" />
+        <div className="h-5 bg-gray-200 dark:bg-gray-700 rounded w-2/5 mt-2" />
+        <div className="h-3 bg-gray-200 dark:bg-gray-700 rounded w-full mt-2" />
+      </div>
+    </div>
+  );
+}
+
+function FilterDrawer({
   filters,
-  onChange,
+  onPatch,
   onReset,
   onClose,
 }: {
-  filters: Record<string, string | boolean | number | undefined>;
-  onChange: (k: string, v: string | boolean | number | undefined) => void;
+  filters: FilterState;
+  onPatch: (patch: Partial<FilterState>) => void;
   onReset: () => void;
-  onClose?: () => void;
+  onClose: () => void;
 }) {
   const { lang } = useLangStore();
+
   return (
-    <div className="bg-[var(--color-surface)] dark:bg-surface-dark h-full flex flex-col">
-      <div className="flex items-center justify-between px-5 py-4 border-b border-border-DEFAULT dark:border-border-dark flex-shrink-0">
-        <h3 className="font-bold text-label-lg text-[var(--color-text)]">
-          {lang === "hi" ? "Filters" : "Filters"}
-        </h3>
-        <div className="flex gap-2">
-          <button
-            onClick={onReset}
-            className="text-label-sm text-kridha-primary hover:underline"
-          >
-            {lang === "hi" ? "Reset" : "Reset all"}
-          </button>
-          {onClose && (
+    <div className="fixed inset-0 z-50 flex items-end sm:items-stretch sm:justify-end">
+      <div
+        className="absolute inset-0 bg-black/45 backdrop-blur-[1px]"
+        onClick={onClose}
+      />
+      <div className="relative w-full sm:w-96 max-h-[85vh] sm:max-h-screen bg-[var(--color-surface)] dark:bg-surface-dark rounded-t-2xl sm:rounded-none shadow-2xl flex flex-col overflow-hidden">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-border-DEFAULT dark:border-border-dark">
+          <h3 className="font-bold text-base text-[var(--color-text)]">
+            {lang === "hi" ? "फ़िल्टर चुनें" : "Filter Products"}
+          </h3>
+          <div className="flex items-center gap-3">
             <button
+              type="button"
+              onClick={onReset}
+              className="inline-flex items-center gap-1 text-xs font-semibold text-kridha-primary hover:underline"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              {lang === "hi" ? "रीसेट" : "Reset all"}
+            </button>
+            <button
+              type="button"
               onClick={onClose}
-              className="p-1 rounded hover:bg-gray-100 dark:hover:bg-gray-800"
+              aria-label="Close filters"
+              className="p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800"
             >
               <X className="w-5 h-5" />
             </button>
-          )}
+          </div>
         </div>
-      </div>
-      <div className="flex-1 overflow-y-auto px-5 py-4 space-y-6">
-        {/* Category */}
-        <div>
-          <p className="text-label-md font-semibold text-[var(--color-text)] mb-3">
-            {lang === "hi" ? "Category" : "Category"}
-          </p>
-          <div className="flex flex-wrap gap-2">
-            {CATEGORIES.map((c) => {
-              const sel = filters.category === c.v;
+
+        <div className="flex-1 overflow-y-auto px-5 py-5 space-y-6">
+          {/* Categories */}
+          <div>
+            <p className="text-sm font-semibold text-[var(--color-text)] mb-3">
+              {lang === "hi" ? "श्रेणी (Category)" : "Category"}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {CATEGORIES.map((c) => {
+                const selected = filters.category === c.v;
+                return (
+                  <button
+                    key={c.v}
+                    type="button"
+                    onClick={() =>
+                      onPatch({ category: selected ? undefined : c.v })
+                    }
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+                      selected
+                        ? "bg-kridha-primary text-white border-kridha-primary"
+                        : "bg-gray-50 dark:bg-gray-800/70 text-[var(--color-text)] border-border-DEFAULT dark:border-border-dark hover:border-kridha-primary"
+                    }`}
+                  >
+                    <span>{CAT_EMOJI[c.v]}</span>
+                    {lang === "hi" ? c.hi : c.en}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Price Range */}
+          <div>
+            <p className="text-sm font-semibold text-[var(--color-text)] mb-3">
+              {lang === "hi" ? "कीमत सीमा (₹ / यूनिट)" : "Price Range (₹ / unit)"}
+            </p>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs text-muted-DEFAULT dark:text-muted-dark mb-1 block">
+                  Min (₹)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  placeholder="0"
+                  value={filters.minPrice ?? ""}
+                  onChange={(e) =>
+                    onPatch({ minPrice: e.target.value || undefined })
+                  }
+                  className="w-full px-3 py-2 border border-border-DEFAULT dark:border-border-dark rounded-lg bg-[var(--color-surface)] dark:bg-surface-dark text-[var(--color-text)] text-sm outline-none focus:border-kridha-primary"
+                />
+              </div>
+              <div>
+                <label className="text-xs text-muted-DEFAULT dark:text-muted-dark mb-1 block">
+                  Max (₹)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  placeholder="5000"
+                  value={filters.maxPrice ?? ""}
+                  onChange={(e) =>
+                    onPatch({ maxPrice: e.target.value || undefined })
+                  }
+                  className="w-full px-3 py-2 border border-border-DEFAULT dark:border-border-dark rounded-lg bg-[var(--color-surface)] dark:bg-surface-dark text-[var(--color-text)] text-sm outline-none focus:border-kridha-primary"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Distance Radius */}
+          <div>
+            <div className="flex items-center justify-between mb-2">
+              <p className="text-sm font-semibold text-[var(--color-text)]">
+                {lang === "hi" ? "दूरी (Distance Radius)" : "Search Radius"}
+              </p>
+              <span className="text-xs font-bold text-kridha-primary">
+                Within {filters.radius} km
+              </span>
+            </div>
+            <input
+              type="range"
+              min="5"
+              max="50"
+              step="5"
+              value={filters.radius}
+              onChange={(e) => onPatch({ radius: Number(e.target.value) })}
+              className="w-full accent-kridha-primary"
+            />
+            <div className="flex justify-between text-[11px] text-muted-DEFAULT dark:text-muted-dark mt-1">
+              <span>5 km</span>
+              <span>25 km</span>
+              <span>50 km</span>
+            </div>
+          </div>
+
+          {/* Toggles */}
+          <div className="space-y-3 pt-2 border-t border-border-DEFAULT dark:border-border-dark">
+            {(
+              [
+                {
+                  key: "dealActive" as const,
+                  label: lang === "hi" ? "केवल ऑफर वाले उत्पाद" : "Active Deals Only",
+                  sub: "Show products with live percentage discounts",
+                },
+                {
+                  key: "isBranded" as const,
+                  label: lang === "hi" ? "केवल ब्रांडेड उत्पाद" : "Branded Products Only",
+                  sub: "Filter to branded wholesale packs",
+                },
+              ] as const
+            ).map((item) => {
+              const checked = filters[item.key];
               return (
-                <button
-                  key={c.v}
-                  type="button"
-                  onClick={() => onChange("category", sel ? undefined : c.v)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-label-sm font-medium transition-all border ${sel ? "bg-kridha-primary text-white border-kridha-primary" : "bg-gray-100 dark:bg-gray-800 text-[var(--color-text)] border-transparent hover:border-kridha-primary hover:text-kridha-primary"}`}
+                <div
+                  key={item.key}
+                  className="flex items-center justify-between gap-3 py-1"
                 >
-                  <span>{CAT_EMOJI[c.v]}</span>
-                  {lang === "hi" ? c.hi : c.en}
-                </button>
+                  <div>
+                    <p className="text-sm font-medium text-[var(--color-text)]">
+                      {item.label}
+                    </p>
+                    <p className="text-xs text-muted-DEFAULT dark:text-muted-dark">
+                      {item.sub}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={checked}
+                    aria-label={item.label}
+                    onClick={() => onPatch({ [item.key]: !checked })}
+                    className={`relative w-11 h-6 rounded-full transition-colors flex-shrink-0 ${
+                      checked
+                        ? "bg-kridha-primary"
+                        : "bg-gray-300 dark:bg-gray-600"
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all duration-150 ${
+                        checked ? "left-[22px]" : "left-[2px]"
+                      }`}
+                    />
+                  </button>
+                </div>
               );
             })}
           </div>
         </div>
 
-        {/* Price range */}
-        <div>
-          <p className="text-label-md font-semibold text-[var(--color-text)] mb-3">
-            {lang === "hi" ? "Price Range (₹)" : "Price Range (₹)"}
-          </p>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="text-label-xs text-muted-DEFAULT dark:text-muted-dark mb-1 block">
-                Min
-              </label>
-              <input
-                type="number"
-                min="0"
-                placeholder="₹0"
-                value={(filters.minPrice as string) ?? ""}
-                onChange={(e) =>
-                  onChange("minPrice", e.target.value || undefined)
-                }
-                className="w-full px-3 py-2.5 border border-border-DEFAULT dark:border-border-dark rounded-xl bg-[var(--color-surface)] dark:bg-surface-dark text-[var(--color-text)] text-label-sm outline-none focus:border-kridha-primary focus:ring-2 focus:ring-kridha-primary/20"
-              />
-            </div>
-            <div>
-              <label className="text-label-xs text-muted-DEFAULT dark:text-muted-dark mb-1 block">
-                Max
-              </label>
-              <input
-                type="number"
-                min="0"
-                placeholder="₹9999"
-                value={(filters.maxPrice as string) ?? ""}
-                onChange={(e) =>
-                  onChange("maxPrice", e.target.value || undefined)
-                }
-                className="w-full px-3 py-2.5 border border-border-DEFAULT dark:border-border-dark rounded-xl bg-[var(--color-surface)] dark:bg-surface-dark text-[var(--color-text)] text-label-sm outline-none focus:border-kridha-primary focus:ring-2 focus:ring-kridha-primary/20"
-              />
-            </div>
-          </div>
+        <div className="px-5 py-3.5 border-t border-border-DEFAULT dark:border-border-dark bg-gray-50 dark:bg-gray-900/40">
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-full py-2.5 rounded-lg bg-kridha-primary text-white text-sm font-semibold hover:bg-kridha-primary-hover transition-colors"
+          >
+            {lang === "hi" ? "परिणाम देखें" : "Show Results"}
+          </button>
         </div>
-
-        <div>
-          <p className="text-label-md font-semibold mb-3">
-            {lang === "hi" ? "Distance (km)" : "Distance (km)"}
-          </p>
-
-          <input
-            type="range"
-            min="1"
-            max="50"
-            value={Number(filters.radius ?? 25)}
-            onChange={(e) => onChange("radius", Number(e.target.value))}
-            className="w-full"
-          />
-
-          <div className="text-sm text-muted mt-1">
-            {filters.radius ?? 25} km
-          </div>
-        </div>
-
-        {/* Toggle filters */}
-        {[
-          {
-            k: "isBranded",
-            en: "Branded only",
-            hi: "Branded products",
-            emoji: "🏷️",
-          },
-          {
-            k: "dealActive",
-            en: "Deals only",
-            hi: "Deal wale products",
-            emoji: "🔥",
-          },
-        ].map((item) => {
-          const isActive = Boolean(filters[item.k]); // ✅ STEP 1
-
-          return (
-            <div key={item.k} className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <span className="text-lg">{item.emoji}</span>
-                <p className="text-label-md text-[var(--color-text)]">
-                  {lang === "hi" ? item.hi : item.en}
-                </p>
-              </div>
-
-              <button
-                type="button"
-                role="switch"
-                aria-checked={isActive}
-                onClick={() => onChange(item.k, !isActive)}
-                className={`relative w-11 h-6 rounded-full transition-colors flex-shrink-0 ${
-                  isActive
-                    ? "bg-kridha-primary"
-                    : "bg-gray-300 dark:bg-gray-600"
-                }`}
-              >
-                <span
-                  className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all duration-200 ${
-                    isActive ? "left-[22px]" : "left-[2px]"
-                  }`}
-                />
-              </button>
-            </div>
-          );
-        })}
       </div>
     </div>
   );
 }
 
-// ── Skeleton card ─────────────────────────────────────────────────────────
-function SkeletonProduct() {
-  return (
-    <div className="bg-[var(--color-surface)] dark:bg-surface-dark border border-border-DEFAULT dark:border-border-dark rounded-2xl overflow-hidden animate-pulse">
-      <div className="w-full aspect-[4/3] bg-gray-200 dark:bg-gray-700" />
-      <div className="p-3 space-y-2">
-        <div className="h-3 bg-gray-200 dark:bg-gray-700 rounded w-1/3" />
-        <div className="h-4 bg-gray-200 dark:bg-gray-700 rounded w-4/5" />
-        <div className="h-4 bg-gray-200 dark:bg-gray-700 rounded w-2/3" />
-        <div className="h-5 bg-gray-200 dark:bg-gray-700 rounded w-2/5 mt-2" />
-      </div>
-    </div>
-  );
-}
-
-// ════════════════════════════════════════════════════════════════════════════
-// MAIN PAGE
-// ════════════════════════════════════════════════════════════════════════════
-export default function ProductsPage() {
+function ProductsCatalogContent() {
   const { lang } = useLangStore();
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
   const {
     lat,
     lng,
@@ -284,28 +377,41 @@ export default function ProductsPage() {
     error: geoError,
     retry,
   } = useGeolocation();
-  const [query, setQuery] = useState("");
-  const [debouncedQ, setDQ] = useState("");
-  const [sortBy, setSortBy] = useState("distance");
-  const [filters, setFilters] = useState<
-    Record<string, string | boolean | number | undefined>
-  >({
-    radius: 25,
-  });
+
+  // Derive authoritative filter state directly from URL searchParams so page refresh preserves all filters
+  const filters = useMemo(
+    () => parseFiltersFromParams(searchParams),
+    [searchParams],
+  );
+
+  // Local text state for responsive typing; syncs debounced query into URL
+  const [searchInput, setSearchInput] = useState(filters.q);
   const [filterOpen, setFilterOpen] = useState(false);
-  const loadMoreRef = useRef<HTMLButtonElement>(null);
 
-  // Debounce search
+  const patchFilters = useCallback(
+    (patch: Partial<FilterState>) => {
+      const next: FilterState = { ...filters, ...patch };
+      const qs = buildSearchParams(next);
+      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    },
+    [filters, pathname, router],
+  );
+
   useEffect(() => {
-    const t = setTimeout(() => setDQ(query), 400);
-    return () => clearTimeout(t);
-  }, [query]);
+    if (searchInput === filters.q) return;
+    const timer = window.setTimeout(() => {
+      patchFilters({ q: searchInput });
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [searchInput, filters.q, patchFilters]);
 
-  const eLat = lat ?? GORAKHPUR_FALLBACK.lat;
-  const eLng = lng ?? GORAKHPUR_FALLBACK.lng;
+  const resetAll = useCallback(() => {
+    setSearchInput("");
+    router.replace(pathname, { scroll: false });
+  }, [pathname, router]);
 
-  const effectiveLat = eLat.toFixed(3);
-  const effectiveLng = eLng.toFixed(3);
+  const effectiveLat = (lat ?? GORAKHPUR_FALLBACK.lat).toFixed(3);
+  const effectiveLng = (lng ?? GORAKHPUR_FALLBACK.lng).toFixed(3);
 
   const {
     data,
@@ -314,32 +420,36 @@ export default function ProductsPage() {
     isFetchingNextPage,
     isLoading,
     isError,
+    refetch,
   } = useInfiniteQuery<Page>({
     queryKey: [
       "products-feed",
-      debouncedQ,
-      sortBy,
-      JSON.stringify(filters),
+      filters.q,
+      filters.sortBy,
+      filters.category,
+      filters.minPrice,
+      filters.maxPrice,
+      filters.radius,
+      filters.isBranded,
+      filters.dealActive,
       effectiveLat,
       effectiveLng,
     ],
     queryFn: async ({ pageParam = 1 }) => {
       const p = new URLSearchParams({
-        lat: String(effectiveLat),
-        lng: String(effectiveLng),
-        sortBy,
+        lat: effectiveLat,
+        lng: effectiveLng,
+        sortBy: filters.sortBy,
         page: String(pageParam),
         limit: "20",
+        radius: String(filters.radius),
       });
-      if (debouncedQ) p.set("q", debouncedQ);
-      if (filters.category) p.set("category", filters.category as string);
-      if (filters.minPrice !== undefined && filters.minPrice !== "")
-        p.set("minPrice", String(Number(filters.minPrice)));
-      if (filters.maxPrice !== undefined && filters.maxPrice !== "")
-        p.set("maxPrice", String(Number(filters.maxPrice)));
-      if (filters.radius) p.set("radius", String(filters.radius));
-      if (filters.isBranded === true) p.set("isBranded", "true");
-      if (filters.dealActive === true) p.set("dealActive", "true");
+      if (filters.q) p.set("q", filters.q);
+      if (filters.category) p.set("category", filters.category);
+      if (filters.minPrice) p.set("minPrice", String(Number(filters.minPrice)));
+      if (filters.maxPrice) p.set("maxPrice", String(Number(filters.maxPrice)));
+      if (filters.isBranded) p.set("isBranded", "true");
+      if (filters.dealActive) p.set("dealActive", "true");
       const res = await api.get(`/products?${p}`);
       return res.data.data;
     },
@@ -348,167 +458,253 @@ export default function ProductsPage() {
       last.meta.hasMore ? last.meta.page + 1 : undefined,
     staleTime: 60_000,
     gcTime: 5 * 60_000,
-    retry: 2,
+    retry: 1,
   });
 
   const products = data?.pages.flatMap((p) => p.products) ?? [];
   const totalCount = data?.pages[0]?.meta.total ?? 0;
-  const activeFilterCount = Object.values(filters).filter(Boolean).length;
 
-  function updateFilter(k: string, v: string | boolean | number | undefined) {
-    setFilters((prev) => ({ ...prev, [k]: v }));
+  const activeChips: Array<{ label: string; onRemove: () => void }> = [];
+  if (filters.category) {
+    const cat = CATEGORIES.find((c) => c.v === filters.category);
+    activeChips.push({
+      label: cat ? (lang === "hi" ? cat.hi : cat.en) : filters.category,
+      onRemove: () => patchFilters({ category: undefined }),
+    });
   }
-  function resetFilters() {
-    setFilters({});
+  if (filters.minPrice || filters.maxPrice) {
+    activeChips.push({
+      label: `₹${filters.minPrice ?? "0"} – ₹${filters.maxPrice ?? "∞"}`,
+      onRemove: () => patchFilters({ minPrice: undefined, maxPrice: undefined }),
+    });
   }
-  function clearSearch() {
-    setQuery("");
-    setDQ("");
+  if (filters.radius !== DEFAULT_RADIUS) {
+    activeChips.push({
+      label: `Within ${filters.radius} km`,
+      onRemove: () => patchFilters({ radius: DEFAULT_RADIUS }),
+    });
+  }
+  if (filters.dealActive) {
+    activeChips.push({
+      label: "Deals Only",
+      onRemove: () => patchFilters({ dealActive: false }),
+    });
+  }
+  if (filters.isBranded) {
+    activeChips.push({
+      label: "Branded Only",
+      onRemove: () => patchFilters({ isBranded: false }),
+    });
   }
 
   return (
     <div className="min-h-screen bg-background-DEFAULT dark:bg-background-dark">
-      {/* ── TOP BAR ─────────────────────────────────────────── */}
-      <div className="sticky top-0 z-40 bg-[var(--color-surface)] dark:bg-surface-dark border-b border-border-DEFAULT dark:border-border-dark px-4 py-3 space-y-3">
-        {/* Search bar */}
-        <div className="relative">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4.5 h-4.5 text-muted-DEFAULT dark:text-muted-dark" />
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={
-              lang === "hi"
-                ? "products search करें..."
-                : "Search products, sellers..."
-            }
-            className="w-full pl-10 pr-10 py-3 rounded-xl border border-border-DEFAULT dark:border-border-dark bg-gray-50 dark:bg-gray-800/50 text-[var(--color-text)] text-body-sm outline-none focus:border-kridha-primary focus:ring-2 focus:ring-kridha-primary/20 focus:bg-[var(--color-surface)] dark:focus:bg-surface-dark transition-all"
-          />
-          {query && (
-            <button
-              onClick={clearSearch}
-              className="absolute right-3 top-1/2 -translate-y-1/2 p-0.5 rounded-full text-muted-DEFAULT hover:text-[var(--color-text)] transition-colors"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          )}
-        </div>
+      {/* ── SEARCH & FILTER HEADER ──────────────────────────────────────────── */}
+      <div className="sticky top-16 z-30 bg-[var(--color-surface)]/95 dark:bg-surface-dark/95 backdrop-blur-md border-b border-border-DEFAULT dark:border-border-dark">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3.5 space-y-3">
+          <div className="flex flex-col sm:flex-row gap-2.5">
+            {/* Search input */}
+            <div className="relative flex-1">
+              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-DEFAULT dark:text-muted-dark" />
+              <input
+                type="search"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder={
+                  lang === "hi"
+                    ? "चावल, सरसों तेल, आटा, दाल खोजें..."
+                    : "Search basmati rice, mustard oil, atta, dal..."
+                }
+                className="w-full pl-10 pr-9 py-2.5 rounded-lg border border-border-DEFAULT dark:border-border-dark bg-background-DEFAULT dark:bg-gray-900/50 text-[var(--color-text)] text-sm outline-none focus:border-kridha-primary focus:ring-2 focus:ring-kridha-primary/20"
+              />
+              {searchInput && (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  onClick={() => {
+                    setSearchInput("");
+                    patchFilters({ q: "" });
+                  }}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-DEFAULT hover:text-[var(--color-text)]"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
 
-        {/* Filter + Sort row */}
-        <div className="flex items-center gap-2 overflow-x-auto pb-0.5 hide-scrollbar">
-          {/* Filter trigger */}
-          <button
-            onClick={() => setFilterOpen((o) => !o)}
-            className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-label-sm font-semibold border transition-all flex-shrink-0 ${activeFilterCount > 0 || filterOpen ? "bg-kridha-primary text-white border-kridha-primary" : "bg-gray-100 dark:bg-gray-800 text-[var(--color-text)] border-transparent"}`}
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5" />
-            {lang === "hi" ? "Filter" : "Filter"}
-            {activeFilterCount > 0 && (
-              <span className="bg-white/30 text-white text-[10px] font-bold px-1.5 rounded-full">
-                {activeFilterCount}
-              </span>
-            )}
-          </button>
+            {/* Sort dropdown + Filters button */}
+            <div className="flex items-center gap-2">
+              <select
+                aria-label="Sort products"
+                value={filters.sortBy}
+                onChange={(e) =>
+                  patchFilters({
+                    sortBy: e.target.value as FilterState["sortBy"],
+                  })
+                }
+                className="px-3 py-2.5 rounded-lg border border-border-DEFAULT dark:border-border-dark bg-[var(--color-surface)] dark:bg-surface-dark text-sm text-[var(--color-text)] font-medium outline-none focus:border-kridha-primary"
+              >
+                {SORT_OPTIONS.map((opt) => (
+                  <option key={opt.v} value={opt.v}>
+                    {lang === "hi" ? opt.hi : opt.en}
+                  </option>
+                ))}
+              </select>
 
-          {/* Sort pills */}
-          {SORT_OPTIONS.map((opt) => (
-            <button
-              key={opt.v}
-              onClick={() => setSortBy(opt.v)}
-              className={`flex items-center gap-1 px-3 py-2 rounded-xl text-label-sm font-medium border transition-all flex-shrink-0 ${sortBy === opt.v ? "bg-kridha-primary text-white border-kridha-primary" : "bg-gray-100 dark:bg-gray-800 text-[var(--color-text)] border-transparent"}`}
-            >
-              {opt.v === "distance" && <MapPin className="w-3 h-3" />}
-              {lang === "hi" ? opt.hi : opt.en}
-            </button>
-          ))}
+              <button
+                type="button"
+                onClick={() => setFilterOpen(true)}
+                className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold border transition-colors flex-shrink-0 ${
+                  activeChips.length > 0
+                    ? "bg-kridha-primary text-white border-kridha-primary"
+                    : "bg-[var(--color-surface)] dark:bg-surface-dark text-[var(--color-text)] border-border-DEFAULT dark:border-border-dark hover:border-kridha-primary"
+                }`}
+              >
+                <SlidersHorizontal className="w-4 h-4" />
+                <span>Filters</span>
+                {activeChips.length > 0 && (
+                  <span className="bg-white/25 text-white text-xs font-bold px-1.5 py-0.2 rounded-full">
+                    {activeChips.length}
+                  </span>
+                )}
+              </button>
+            </div>
+          </div>
 
-          {/* Quick category pills */}
-          {CATEGORIES.slice(0, 4).map((c) => (
+          {/* Category Quick Bar */}
+          <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
             <button
-              key={c.v}
-              onClick={() =>
-                updateFilter(
-                  "category",
-                  filters.category === c.v ? undefined : c.v,
-                )
-              }
-              className={`px-3 py-2 rounded-xl text-label-sm font-medium border transition-all flex-shrink-0 ${filters.category === c.v ? "bg-kridha-primary text-white border-kridha-primary" : "bg-gray-100 dark:bg-gray-800 text-[var(--color-text)] border-transparent"}`}
+              type="button"
+              onClick={() => patchFilters({ category: undefined })}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors flex-shrink-0 ${
+                !filters.category
+                  ? "bg-kridha-primary text-white border-kridha-primary"
+                  : "bg-gray-50 dark:bg-gray-800/70 text-[var(--color-text)] border-border-DEFAULT dark:border-border-dark hover:border-kridha-primary"
+              }`}
             >
-              {CAT_EMOJI[c.v]} {lang === "hi" ? c.hi : c.en}
+              {lang === "hi" ? "सभी (All)" : "All Categories"}
             </button>
-          ))}
+            {CATEGORIES.map((c) => {
+              const active = filters.category === c.v;
+              return (
+                <button
+                  key={c.v}
+                  type="button"
+                  onClick={() =>
+                    patchFilters({ category: active ? undefined : c.v })
+                  }
+                  className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors flex-shrink-0 ${
+                    active
+                      ? "bg-kridha-primary text-white border-kridha-primary"
+                      : "bg-gray-50 dark:bg-gray-800/70 text-[var(--color-text)] border-border-DEFAULT dark:border-border-dark hover:border-kridha-primary"
+                  }`}
+                >
+                  <span>{CAT_EMOJI[c.v]}</span>
+                  <span>{lang === "hi" ? c.hi : c.en}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
-      {/* ── FILTER DRAWER ─────────────────────────────────────── */}
+      {/* ── FILTER DRAWER ────────────────────────────────────────────────────── */}
       {filterOpen && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-start sm:justify-end">
-          <div
-            className="absolute inset-0 bg-black/40"
-            onClick={() => setFilterOpen(false)}
-          />
-          <div className="relative w-full sm:w-80 h-[75vh] sm:h-screen bg-[var(--color-surface)] dark:bg-surface-dark rounded-t-2xl sm:rounded-none shadow-2xl flex flex-col overflow-hidden">
-            <FilterPanel
-              filters={filters}
-              onChange={updateFilter}
-              onReset={() => {
-                resetFilters();
-                setFilterOpen(false);
-              }}
-              onClose={() => setFilterOpen(false)}
-            />
-          </div>
-        </div>
+        <FilterDrawer
+          filters={filters}
+          onPatch={patchFilters}
+          onReset={() => {
+            resetAll();
+            setFilterOpen(false);
+          }}
+          onClose={() => setFilterOpen(false)}
+        />
       )}
 
-      {/* ── CONTENT ──────────────────────────────────────────── */}
-      <div className="max-w-7xl mx-auto px-4 py-4">
-        {/* Location + result count */}
-        <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
-          <div className="flex items-center gap-2">
+      {/* ── MAIN CATALOG ─────────────────────────────────────────────────────── */}
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-5">
+        {/* Status bar + Active filter chips */}
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <div className="flex items-center gap-2 text-xs">
             {geoLoading ? (
-              <span className="flex items-center gap-1.5 text-label-sm text-muted-DEFAULT dark:text-muted-dark">
+              <span className="inline-flex items-center gap-1.5 text-muted-DEFAULT dark:text-muted-dark">
                 <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
                 Detecting location...
               </span>
             ) : geoError ? (
               <button
+                type="button"
                 onClick={retry}
-                className="flex items-center gap-1.5 text-label-sm text-amber-600 dark:text-amber-400 hover:underline"
+                className="inline-flex items-center gap-1.5 text-amber-700 dark:text-amber-400 hover:underline font-medium"
               >
-                <WifiOff className="w-3.5 h-3.5" />
-                Using Gorakhpur — retry
+                <MapPin className="w-3.5 h-3.5" />
+                Showing Gorakhpur area ({filters.radius} km) — Retry GPS
               </button>
             ) : (
-              <span className="flex items-center gap-1.5 text-label-sm text-green-600 dark:text-green-400">
+              <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400 font-medium">
                 <MapPin className="w-3.5 h-3.5" />
-                Location detected
+                Showing suppliers within {filters.radius} km
               </span>
             )}
           </div>
+
           {!isLoading && (
-            <p className="text-label-sm text-muted-DEFAULT dark:text-muted-dark">
+            <p className="text-xs font-medium text-muted-DEFAULT dark:text-muted-dark">
               {totalCount.toLocaleString("en-IN")}{" "}
-              {lang === "hi" ? "products" : "products"}
-              {debouncedQ ? ` for "${debouncedQ}"` : ""}
+              {totalCount === 1 ? "product" : "products"} found
+              {filters.q ? ` for "${filters.q}"` : ""}
             </p>
           )}
         </div>
 
-        {/* Error */}
-        {isError && (
-          <div className="flex flex-col items-center py-20 gap-3">
-            <WifiOff className="w-10 h-10 text-muted-DEFAULT dark:text-muted-dark" />
-            <p className="text-label-md font-semibold text-[var(--color-text)]">
-              {lang === "hi"
-                ? "Network error — retry करें"
-                : "Network error — please retry"}
-            </p>
+        {/* Active Filter Chips */}
+        {(activeChips.length > 0 || filters.q) && (
+          <div className="flex flex-wrap items-center gap-2 mb-5">
+            {activeChips.map((chip) => (
+              <span
+                key={chip.label}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-kridha-secondary dark:bg-kridha-primary/15 text-kridha-primary text-xs font-semibold border border-kridha-primary/25"
+              >
+                {chip.label}
+                <button
+                  type="button"
+                  onClick={chip.onRemove}
+                  aria-label={`Remove ${chip.label} filter`}
+                  className="hover:opacity-75"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </span>
+            ))}
+            <button
+              type="button"
+              onClick={resetAll}
+              className="text-xs font-semibold text-muted-DEFAULT hover:text-kridha-primary underline underline-offset-2 ml-1"
+            >
+              Clear all
+            </button>
           </div>
         )}
 
-        {/* Grid */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4">
+        {/* Error */}
+        {isError && (
+          <div className="flex flex-col items-center py-20 gap-3 text-center">
+            <WifiOff className="w-10 h-10 text-muted-DEFAULT dark:text-muted-dark" />
+            <p className="text-sm font-semibold text-[var(--color-text)]">
+              Could not load products. Please check your connection.
+            </p>
+            <button
+              type="button"
+              onClick={() => void refetch()}
+              className="px-4 py-2 rounded-lg bg-kridha-primary text-white text-sm font-semibold hover:bg-kridha-primary-hover"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
+        {/* Product Grid */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5 sm:gap-4">
           {isLoading &&
             [...Array(10)].map((_, i) => <SkeletonProduct key={i} />)}
           {products.map((p) => (
@@ -518,27 +714,23 @@ export default function ProductsPage() {
             [...Array(4)].map((_, i) => <SkeletonProduct key={`more-${i}`} />)}
         </div>
 
-        {/* Empty */}
+        {/* Empty State */}
         {!isLoading && !isError && products.length === 0 && (
-          <div className="flex flex-col items-center py-24 gap-4 text-center">
+          <div className="flex flex-col items-center py-20 gap-3 text-center">
             <Package2 className="w-12 h-12 text-muted-DEFAULT dark:text-muted-dark" />
-            <p className="text-h5 font-bold text-[var(--color-text)]">
-              {lang === "hi" ? "कोई product नहीं मिला" : "No products found"}
+            <p className="text-base font-bold text-[var(--color-text)]">
+              {lang === "hi" ? "कोई उत्पाद नहीं मिला" : "No matching products"}
             </p>
-            <p className="text-label-sm text-muted-DEFAULT dark:text-muted-dark max-w-xs">
-              {debouncedQ
-                ? `"${debouncedQ}" से कोई result नहीं`
-                : "Try changing your filters or location"}
+            <p className="text-sm text-muted-DEFAULT dark:text-muted-dark max-w-sm">
+              Try widening your distance radius or clearing active filters.
             </p>
-            {(activeFilterCount > 0 || debouncedQ) && (
+            {(activeChips.length > 0 || filters.q) && (
               <button
-                onClick={() => {
-                  resetFilters();
-                  clearSearch();
-                }}
-                className="px-5 py-2.5 rounded-xl bg-kridha-primary text-white text-label-sm font-semibold hover:bg-kridha-primary-hover transition-colors"
+                type="button"
+                onClick={resetAll}
+                className="mt-1 px-5 py-2.5 rounded-lg bg-kridha-primary text-white text-sm font-semibold hover:bg-kridha-primary-hover transition-colors"
               >
-                Clear all filters
+                Reset all filters
               </button>
             )}
           </div>
@@ -548,25 +740,38 @@ export default function ProductsPage() {
         {hasNextPage && !isFetchingNextPage && (
           <div className="flex justify-center mt-8">
             <button
-              ref={loadMoreRef}
-              onClick={() => fetchNextPage()}
-              className="flex items-center gap-2 px-6 py-3 rounded-xl border-2 border-kridha-primary text-kridha-primary text-label-md font-semibold hover:bg-kridha-secondary dark:hover:bg-kridha-primary/10 transition-all"
+              type="button"
+              onClick={() => void fetchNextPage()}
+              className="inline-flex items-center gap-2 px-6 py-2.5 rounded-lg border-2 border-kridha-primary text-kridha-primary text-sm font-semibold hover:bg-kridha-secondary dark:hover:bg-kridha-primary/10 transition-colors"
             >
               <ChevronDown className="w-4 h-4" />
-              {lang === "hi" ? "और देखें" : "Load more"}
+              {lang === "hi" ? "और उत्पाद देखें" : "Load More Products"}
             </button>
           </div>
         )}
 
-        {/* All loaded */}
         {!hasNextPage && products.length > 0 && !isLoading && (
-          <p className="text-center text-label-sm text-muted-DEFAULT dark:text-muted-dark mt-8 py-4">
-            {lang === "hi"
-              ? `सभी ${products.length} products दिखाए गए`
-              : `All ${products.length} products shown`}
+          <p className="text-center text-xs text-muted-DEFAULT dark:text-muted-dark mt-8 py-4">
+            Showing all {products.length} products
           </p>
         )}
       </div>
     </div>
+  );
+}
+
+export default function ProductsPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+          {[...Array(10)].map((_, i) => (
+            <SkeletonProduct key={i} />
+          ))}
+        </div>
+      }
+    >
+      <ProductsCatalogContent />
+    </Suspense>
   );
 }

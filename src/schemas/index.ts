@@ -37,6 +37,15 @@ const DayEnum = z.enum(["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]);
 
 // To strip HTML tags from user-provided strings
 // Prevents stored XSS when content is rendered server-side or in emails
+// Accepts both Prisma CUIDs and deterministic dev seed IDs (e.g., `seed-prod-2-basmati-rice`)
+const entityId = () =>
+  z
+    .string()
+    .trim()
+    .min(1, "ID is required")
+    .max(128, "ID is too long")
+    .regex(/^[a-zA-Z0-9_-]+$/, "Invalid ID format");
+
 const safeString = () =>
   z.string().transform((s) => s.replace(/<[^>]*>/g, "").trim());
 
@@ -435,12 +444,13 @@ export const GetSellerDealsSchema = z.object({
 
 export const GetSavedProductsSchema = z.object({
   type: z.enum(["FAVOURITE", "SAVED_FOR_LATER"]).optional(),
+  productId: entityId().optional(),
   page: z.coerce.number().positive().optional().default(1),
   limit: z.coerce.number().positive().max(50).optional().default(20),
 });
 
 export const AddToSavedProductsSchema = z.object({
-  productId: z.cuid(),
+  productId: entityId(),
   type: z.enum(["FAVOURITE", "SAVED_FOR_LATER"]),
 });
 
@@ -448,10 +458,10 @@ export const AddToSavedProductsSchema = z.object({
 
 export const AddItemToCartSchema = z
   .object({
-    productId: z.cuid(),
+    productId: entityId(),
     // Positive float (not .int()) so fractional unitIncrement like 0.5 KG works
     quantity: z.number().positive(),
-    pickupWindowId: z.cuid(),
+    pickupWindowId: entityId(),
     pickupDate: z.coerce
       .date()
       .refine((d) => !isNaN(d.getTime()), "Invalid date"),
@@ -473,9 +483,9 @@ export const CreateOrderSchema = z.object({
   items: z
     .array(
       z.object({
-        productId: z.cuid(),
+        productId: entityId(),
         quantity: z.number().positive(),
-        pickupWindowId: z.cuid(),
+        pickupWindowId: entityId(),
         pickupDate: z.coerce
           .date()
           .refine(
@@ -488,7 +498,7 @@ export const CreateOrderSchema = z.object({
   // cartSessionId links to parent CartSession for multi-seller checkout
   // When coming from POST /api/cart/checkout this is set server-side
   // When using POST /api/orders directly this is optional
-  cartSessionId: z.cuid().optional(),
+  cartSessionId: entityId().optional(),
 });
 
 export const GetOrdersSchema = z.object({
@@ -551,8 +561,8 @@ export const GetNotificationsSchema = z.object({
 });
 
 export const AddReviewSchema = z.object({
-  subOrderId: z.cuid(),
-  productId: z.cuid(),
+  subOrderId: entityId(),
+  productId: entityId(),
   rating: z.number().int().min(1).max(5),
   comment: safeString().pipe(z.string().max(1000)).optional(),
 });
@@ -567,8 +577,8 @@ export const UpdateReviewSchema = z
   });
 
 export const GetReviewsSchema = z.object({
-  productId: z.cuid().optional(),
-  sellerId: z.cuid().optional(),
+  productId: entityId().optional(),
+  sellerId: entityId().optional(),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(50).default(20),
 });

@@ -1,7 +1,19 @@
 "use client";
+
+/**
+ * Product Detail Page (`/products/[id]`).
+ *
+ * Clean, high-clarity wholesale self-pickup layout:
+ * - Image gallery with deal/branded/stock badges and working copy-link share button.
+ * - Interactive Bulk Price Tiers showing savings and highlighting the active tier.
+ * - Direct Pickup Window selector cards (time + active days visible upfront) + Date picker.
+ * - Clearly labeled primary/secondary CTAs (Add to Cart, Save / Saved) and real verified reviews.
+ */
+
 import { useState, useMemo, use, useEffect } from "react";
 import Image from "next/image";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Heart,
@@ -9,239 +21,114 @@ import {
   ArrowLeft,
   Star,
   MapPin,
-  Shield,
+  ShieldCheck,
   Clock,
   Tag,
-  ChevronDown,
-  ChevronUp,
   Check,
   AlertCircle,
   CheckCircle2,
   Plus,
   Minus,
   Calendar,
-  Truck,
+  Store,
   Award,
   Share2,
+  Package,
 } from "lucide-react";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
 import { api } from "@/lib/api";
 import { useLangStore } from "@/stores/langStore";
+import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/Button";
 import { ProductWithRelations } from "@/repo/product.repo";
-import { calcUnitPrice } from "@/lib/pricing";
-import { Review, DAYS_MAP } from "@/types/dashboard";
+import { applyDeal, calcAdvance, calcUnitPrice, roundMoney } from "@/lib/pricing";
+import { DAYS_MAP } from "@/types/dashboard";
+import toast from "@/lib/toastNotifications";
 
-// ── Types ─────────────────────────────────────────────────────────────────
-
-interface CartItem {
+interface CartPayload {
   productId: string;
   quantity: number;
   pickupWindowId: string;
   pickupDate: string;
 }
 
-const DUMMY_REVIEWS: Review[] = [
-  {
-    id: "demo-review-1",
-    subOrderId: "demo-suborder-1",
-    productId: "demo-product",
-    rating: 5,
-    comment:
-      "Excellent quality and exactly as described. Pickup was smooth and the overall experience was hassle-free.",
-    product: {
-      nameEn: "",
-      nameHi: null,
-    },
-    buyer: {
-      name: "Ramesh Gupta",
-    },
-    createdAt: new Date("2026-06-15").toISOString(),
-  },
-  {
-    id: "demo-review-2",
-    subOrderId: "demo-suborder-2",
-    productId: "demo-product",
-    rating: 4,
-    comment:
-      "Good quality at a fair price. The order was ready on time and the seller was responsive throughout.",
-    product: {
-      nameEn: "",
-      nameHi: null,
-    },
-    buyer: {
-      name: "Priya Sharma",
-    },
-    createdAt: new Date("2026-06-08").toISOString(),
-  },
-  {
-    id: "demo-review-3",
-    subOrderId: "demo-suborder-3",
-    productId: "demo-product",
-    rating: 5,
-    comment:
-      "Packaging was neat, pickup verification was quick, and everything was delivered as promised. Would order again.",
-    product: {
-      nameEn: "",
-      nameHi: null,
-    },
-    buyer: {
-      name: "Ankit Verma",
-    },
-    createdAt: new Date("2026-05-28").toISOString(),
-  },
-];
+interface ReviewItem {
+  id: string;
+  rating: number;
+  comment: string | null;
+  createdAt: string;
+  buyer?: { name: string };
+  user?: { name: string } | null;
+}
 
-// ── Deal countdown ─────────────────────────────────────────────────────────
-function DealCountdown({ expiresAt }: { expiresAt: Date }) {
+const CAT_EMOJI: Record<string, string> = {
+  GRAINS: "🌾",
+  DAIRY: "🥛",
+  OIL: "🫙",
+  SPICES: "🌶️",
+  VEGETABLES: "🥬",
+  FRUITS: "🍎",
+  PULSES: "🫘",
+  FLOUR: "🌾",
+  BEVERAGES: "🍵",
+  OTHER: "📦",
+};
+
+function DealCountdown({ expiresAt }: { expiresAt: Date | string }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), 60_000);
     return () => window.clearInterval(id);
   }, []);
+
   const ms = new Date(expiresAt).getTime() - now;
   if (ms <= 0) return null;
-  const h = Math.floor(ms / 3600000);
-  const m = Math.floor((ms % 3600000) / 60000);
+  const h = Math.floor(ms / 3_600_000);
+  const m = Math.floor((ms % 3_600_000) / 60_000);
   const urgent = h < 2;
+
   return (
     <div
-      className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-label-sm font-semibold ${urgent ? "bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-400" : "bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-400"}`}
+      className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold border ${
+        urgent
+          ? "bg-red-50 dark:bg-red-950/30 border-red-200 dark:border-red-800 text-red-700 dark:text-red-300"
+          : "bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300"
+      }`}
     >
-      <Clock className="w-4 h-4 flex-shrink-0 animate-pulse" />
+      <Clock className="w-3.5 h-3.5 flex-shrink-0" />
       <span>
-        {urgent ? "🔥 " : "⏰ "}
-        {h >= 24
-          ? `${Math.floor(h / 24)}d ${h % 24}h left`
-          : `${h}h ${m}m left`}{" "}
-        — Deal ends soon!
+        Deal ends in{" "}
+        {h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : `${h}h ${m}m`}
       </span>
     </div>
   );
 }
 
-// ── Star rating display ────────────────────────────────────────────────────
-function StarRating({
-  rating,
-  count,
-  size = "md",
-}: {
-  rating: number;
-  count?: number;
-  size?: "sm" | "md" | "lg";
-}) {
-  const sizes = { sm: "text-[12px]", md: "text-[16px]", lg: "text-[20px]" };
-  return (
-    <div className="flex items-center gap-1.5">
-      <div className={`flex ${sizes[size]}`}>
-        {[1, 2, 3, 4, 5].map((i) => (
-          <span
-            key={i}
-            className={
-              i <= Math.round(rating)
-                ? "text-amber-400"
-                : "text-gray-300 dark:text-gray-600"
-            }
-          >
-            ★
-          </span>
-        ))}
-      </div>
-      <span
-        className={`font-semibold text-[var(--color-text)] ${size === "lg" ? "text-label-lg" : size === "sm" ? "text-label-xs" : "text-label-sm"}`}
-      >
-        {rating.toFixed(1)}
-      </span>
-      {count !== undefined && (
-        <span
-          className={`text-muted-DEFAULT dark:text-muted-dark ${size === "sm" ? "text-label-xs" : "text-label-sm"}`}
-        >
-          ({count.toLocaleString("en-IN")})
-        </span>
-      )}
-    </div>
-  );
+function getLocalTodayIso(): string {
+  const d = new Date();
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
 }
 
-// ── Quantity stepper ──────────────────────────────────────────────────────
-function QtyStep({
-  value,
-  min,
-  max,
-  step,
-  onChange,
-}: {
-  value: number;
-  min: number;
-  max: number;
-  step: number;
-  onChange: (v: number) => void;
-}) {
-  return (
-    <div className="flex items-center gap-0">
-      <button
-        type="button"
-        onClick={() => onChange(Math.round(Math.max(min, value - step)))}
-        disabled={value <= min}
-        className="w-11 h-11 flex items-center justify-center rounded-l-xl border border-border-DEFAULT dark:border-border-dark bg-gray-50 dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-40 transition-colors text-[var(--color-text)]"
-      >
-        <Minus className="w-4 h-4" />
-      </button>
-      <div className="w-16 h-11 flex items-center justify-center border-t border-b border-border-DEFAULT dark:border-border-dark bg-[var(--color-surface)] dark:bg-surface-dark text-label-md font-bold text-[var(--color-text)]">
-        {Math.round(value)}
-      </div>
-      <button
-        type="button"
-        onClick={() => onChange(Math.round(Math.max(min, value + step)))}
-        disabled={value >= max}
-        className="w-11 h-11 flex items-center justify-center rounded-r-xl border border-border-DEFAULT dark:border-border-dark bg-gray-50 dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-40 transition-colors text-[var(--color-text)]"
-      >
-        <Plus className="w-4 h-4" />
-      </button>
-    </div>
-  );
+function getMaxDateIso(): string {
+  const d = new Date();
+  d.setDate(d.getDate() + 30);
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
 }
 
-// ── Review card ────────────────────────────────────────────────────────────
-function ReviewCard({ review }: { review: Review }) {
-  const { lang } = useLangStore();
-  return (
-    <div className="bg-[var(--color-surface)] dark:bg-surface-dark border border-border-DEFAULT dark:border-border-dark rounded-2xl px-5 py-4">
-      <div className="flex items-start justify-between gap-3 mb-2">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-full bg-kridha-secondary dark:bg-kridha-primary/10 flex items-center justify-center text-kridha-primary font-bold text-label-md flex-shrink-0">
-            {review.buyer?.name?.charAt(0)?.toUpperCase() ?? "A"}
-          </div>
-          <div>
-            <p className="font-semibold text-label-md text-[var(--color-text)]">
-              {review.buyer?.name ?? "Anonymous"}
-            </p>
-            <p className="text-label-xs text-muted-DEFAULT dark:text-muted-dark">
-              {new Date(review.createdAt).toLocaleDateString(
-                lang === "hi" ? "hi-IN" : "en-IN",
-                { day: "numeric", month: "long", year: "numeric" },
-              )}
-            </p>
-          </div>
-        </div>
-        <StarRating rating={review.rating} size="sm" />
-      </div>
-      {review.comment && (
-        <p className="text-label-sm text-[var(--color-text)] leading-relaxed">
-          {review.comment}
-        </p>
-      )}
-    </div>
-  );
+function isWindowExpiredToday(endTime: string, selectedDate: string): boolean {
+  if (selectedDate !== getLocalTodayIso()) return false;
+  const [endH, endM] = endTime.split(":").map(Number);
+  const now = new Date();
+  const windowEnd = new Date();
+  windowEnd.setHours(endH, endM, 0, 0);
+  return now >= windowEnd;
 }
 
-// ════════════════════════════════════════════════════════════════════════════
-// MAIN PAGE
-// ════════════════════════════════════════════════════════════════════════════
 export default function ProductDetailPage({
   params,
 }: {
@@ -249,32 +136,18 @@ export default function ProductDetailPage({
 }) {
   const { id } = use(params);
   const { lang } = useLangStore();
+  const { isLoggedIn } = useAuth();
+  const router = useRouter();
   const qc = useQueryClient();
 
   const [selectedImg, setSelectedImg] = useState(0);
-  const [qty, setQty] = useState<number | null>(null); // null = uninitialized
-  const [selectedWin, setSelectedWin] = useState<string>("");
-
-  const [pickupDate, setPickupDate] = useState(() => {
-    const now = new Date();
-    const hour = now.getHours();
-    if (hour < 19) {
-      return now.toISOString().slice(0, 10);
-    }
-    const tomorrow = new Date(now);
-    tomorrow.setDate(now.getDate() + 1);
-    return tomorrow.toISOString().slice(0, 10);
-  });
-
-  const [reviewPage, setReviewPage] = useState(1);
-  const [descExpanded, setDescExpanded] = useState(false);
-
+  const [qty, setQty] = useState<number | null>(null);
+  const [selectedWin, setSelectedWin] = useState("");
+  const [pickupDate, setPickupDate] = useState(() => getLocalTodayIso());
   const [cartItemId, setCartItemId] = useState<string | null>(null);
   const [cartError, setCartError] = useState("");
+  const [reviewPage, setReviewPage] = useState(1);
 
-  const [pickupOpen, setPickupOpen] = useState(false);
-
-  // ── Fetch product ─────────────────────────────────────────────────────
   const {
     data: product,
     isLoading: pLoad,
@@ -284,71 +157,22 @@ export default function ProductDetailPage({
     queryFn: () => api.get(`/products/${id}`).then((r) => r.data.data),
     staleTime: 5 * 60 * 1000,
     gcTime: 10 * 60 * 1000,
-    retry: 2,
+    retry: 1,
   });
 
-  // Initialize qty and window once product loads
-  const initialQty = Math.round(product?.minOrderQuantity ?? 1);
-  const effectiveQty = Math.round(qty ?? initialQty);
-  const effectiveWin = selectedWin || product?.pickupWindows?.[0]?.id || "";
-
-  // ── Price calculation ─────────────────────────────────────────────────
-  const { unitPrice, discountedUnitPrice, totalPrice } =
-    useMemo(() => {
-      if (!product?.priceTiers?.length)
-        return {
-          unitPrice: 0,
-          discountedUnitPrice: 0,
-          totalPrice: 0,
-          activeTier: null,
-        };
-      const up = calcUnitPrice(effectiveQty, product.priceTiers);
-      const disc = product.dealDiscountPercent
-        ? parseFloat((up * (1 - product.dealDiscountPercent / 100)).toFixed(2))
-        : null;
-      const eff = disc ?? up;
-      return {
-        unitPrice: up,
-        discountedUnitPrice: disc,
-        totalPrice: parseFloat((eff * effectiveQty).toFixed(2)),
-        activeTier: product.priceTiers.find((t) => effectiveQty >= t.minQty),
-      };
-    }, [product, effectiveQty]);
-
-  // ── Add to cart mutation ──────────────────────────────────────────────
-  const addToCart = useMutation({
-    mutationFn: (item: CartItem) => api.post("/cart", item),
-    onSuccess: (res) => {
-      setCartItemId(res.data.data.id);
-      setCartError("");
-      qc.invalidateQueries({ queryKey: ["cart"] });
-    },
-    onError: (e) => {
-      const ex = e as {
-        response?: { data?: { message?: string; code?: string } };
-      };
-      const code = ex.response?.data?.code;
-      if (code === "INSUFFICIENT_STOCK") {
-        setCartError("Not enough stock available");
-      } else if (code === "INVALID_PICKUP_DATE") {
-        setCartError(
-          "This date is not available for pickup. Check available days below.",
-        );
-      } else {
-        setCartError(ex.response?.data?.message ?? "Failed to add to cart");
-      }
-    },
-  });
-
-  const { data: savedCheck } = useQuery({
+  // Only check saved status when authenticated (prevents anonymous 401 calls)
+  const { data: savedCheck } = useQuery<{
+    isSaved: boolean;
+    savedId: string | null;
+  }>({
     queryKey: ["saved-check", id],
     queryFn: () =>
-      api.get(`/saved?productId=${id}`).then((r) => ({
-        isSaved: r.data.data?.isSaved ?? false,
+      api.get(`/saved?productId=${id}&type=FAVOURITE`).then((r) => ({
+        isSaved: Boolean(r.data.data?.isSaved),
         savedId: r.data.data?.savedId ?? null,
       })),
     staleTime: 5 * 60 * 1000,
-    enabled: !!id,
+    enabled: Boolean(id && isLoggedIn),
   });
 
   const [favOverride, setFavOverride] = useState<{
@@ -360,43 +184,11 @@ export default function ProductDetailPage({
   const savedProductId =
     favOverride !== null ? favOverride.savedId : (savedCheck?.savedId ?? null);
 
-  const toggleFav = useMutation({
-    mutationFn: () => {
-      if (isFaved && savedProductId) {
-        return api.delete(`/saved/${savedProductId}`);
-      }
-      return api.post("/saved", { productId: id, type: "FAVOURITE" });
-    },
-    onSuccess: (res) => {
-      if (!isFaved) {
-        setFavOverride({
-          isSaved: true,
-          savedId: res.data.data?.saved?.id ?? res.data.data?.id ?? null,
-        });
-      } else {
-        setFavOverride({ isSaved: false, savedId: null });
-      }
-      qc.invalidateQueries({ queryKey: ["saved-check", id] });
-    },
-    onError: () => {},
-  });
-
-  function handleAddToCart() {
-    if (!product) return;
-    setCartError("");
-    addToCart.mutate({
-      productId: id,
-      quantity: effectiveQty,
-      pickupWindowId: effectiveWin,
-      pickupDate,
-    });
-  }
-
-  // ── Fetch reviews ─────────────────────────────────────────────────────
   const { data: reviewData, isLoading: rLoad } = useQuery<{
-    reviews: Review[];
-    totalCount: number;
+    reviews: ReviewItem[];
     averageRating: number;
+    totalCount: number;
+    meta?: { hasMore: boolean };
   }>({
     queryKey: ["product-reviews", id, reviewPage],
     queryFn: () =>
@@ -404,157 +196,229 @@ export default function ProductDetailPage({
         .get(`/reviews?productId=${id}&page=${reviewPage}&limit=5`)
         .then((r) => r.data.data),
     staleTime: 2 * 60 * 1000,
+    enabled: Boolean(id),
   });
 
-  const reviews = reviewData?.reviews?.length
-    ? reviewData.reviews
-    : DUMMY_REVIEWS;
+  const minQty = product?.minOrderQuantity ?? 1;
+  const stepQty = product?.unitIncrement ?? 1;
+  const maxQty = Math.min(
+    product?.available ?? minQty,
+    product?.maxOrderQuantity ?? product?.available ?? minQty,
+  );
+  const effectiveQty = qty ?? minQty;
+  const effectiveWin = selectedWin || product?.pickupWindows?.[0]?.id || "";
 
-  const avgRating =
-    reviewData?.averageRating && reviewData.averageRating > 0
-      ? reviewData.averageRating
-      : 4.7;
+  const sortedTiers = useMemo(
+    () =>
+      [...(product?.priceTiers ?? [])].sort((a, b) => a.minQty - b.minQty),
+    [product?.priceTiers],
+  );
 
-  const reviewCount =
-    reviewData?.totalCount && reviewData.totalCount > 0
-      ? reviewData.totalCount
-      : DUMMY_REVIEWS.length;
+  const { baseUnitPrice, effectiveUnitPrice, totalPrice, advancePreview } =
+    useMemo(() => {
+      if (!sortedTiers.length) {
+        return {
+          baseUnitPrice: 0,
+          effectiveUnitPrice: 0,
+          totalPrice: 0,
+          advancePreview: 0,
+        };
+      }
+      const base = calcUnitPrice(effectiveQty, sortedTiers);
+      const discounted = applyDeal(base, product?.dealDiscountPercent ?? null);
+      const total = roundMoney(discounted * effectiveQty);
+      return {
+        baseUnitPrice: base,
+        effectiveUnitPrice: discounted,
+        totalPrice: total,
+        advancePreview: calcAdvance(total),
+      };
+    }, [sortedTiers, effectiveQty, product?.dealDiscountPercent]);
 
-  // ── Skeleton ──────────────────────────────────────────────────────────
-  if (pLoad)
+  const addToCart = useMutation({
+    mutationFn: (item: CartPayload) => api.post("/cart", item),
+    onSuccess: (res) => {
+      setCartItemId(res.data.data?.id ?? "added");
+      setCartError("");
+      toast.success("Added to cart!");
+      qc.invalidateQueries({ queryKey: ["cart"] });
+    },
+    onError: (e) => {
+      const ex = e as {
+        response?: { status?: number; data?: { message?: string; code?: string } };
+      };
+      if (ex.response?.status === 401) {
+        router.push(`/login?redirect=${encodeURIComponent(`/products/${id}`)}`);
+        return;
+      }
+      const code = ex.response?.data?.code;
+      if (code === "INSUFFICIENT_STOCK") {
+        setCartError("Not enough stock available for this quantity.");
+      } else if (code === "INVALID_PICKUP_DATE") {
+        setCartError(
+          "Selected pickup date is not active for this window. Pick an available day.",
+        );
+      } else if (code === "WINDOW_UNAVAILABLE") {
+        setCartError("This pickup window has already closed for today. Choose tomorrow or another slot.");
+      } else {
+        setCartError(ex.response?.data?.message ?? "Could not add item to cart.");
+      }
+    },
+  });
+
+  const toggleFav = useMutation({
+    mutationFn: () => {
+      if (!isLoggedIn) {
+        router.push(`/login?redirect=${encodeURIComponent(`/products/${id}`)}`);
+        return Promise.resolve(null);
+      }
+      if (isFaved && savedProductId) {
+        return api.delete(`/saved/${savedProductId}`);
+      }
+      return api.post("/saved", { productId: id, type: "FAVOURITE" });
+    },
+    onSuccess: (res) => {
+      if (!res) return;
+      if (!isFaved) {
+        setFavOverride({
+          isSaved: true,
+          savedId: res.data.data?.saved?.id ?? res.data.data?.id ?? null,
+        });
+        toast.success("Saved to Favourites");
+      } else {
+        setFavOverride({ isSaved: false, savedId: null });
+        toast.info("Removed from Favourites");
+      }
+      qc.invalidateQueries({ queryKey: ["saved-check", id] });
+    },
+  });
+
+  async function handleShare() {
+    const shareUrl = window.location.href;
+    if (navigator.share) {
+      await navigator.share({ title: product?.nameEn ?? "Kridha", url: shareUrl }).catch(() => {});
+      return;
+    }
+    await navigator.clipboard.writeText(shareUrl).catch(() => {});
+    toast.success("Product link copied!");
+  }
+
+  if (pLoad) {
     return (
-      <div className="max-w-5xl mx-auto px-4 py-6 space-y-6">
-        <div className="h-8 w-32 bg-gray-200 dark:bg-gray-700 rounded animate-pulse" />
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-          <div className="aspect-[4/3] bg-gray-200 dark:bg-gray-700 rounded-2xl animate-pulse" />
-          <div className="space-y-4">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+        <div className="h-5 w-36 bg-gray-200 dark:bg-gray-700 rounded animate-pulse" />
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+          <div className="lg:col-span-5 aspect-[4/3] bg-gray-200 dark:bg-gray-700 rounded-xl animate-pulse" />
+          <div className="lg:col-span-7 space-y-4">
             {[...Array(5)].map((_, i) => (
               <div
                 key={i}
-                className="h-8 bg-gray-200 dark:bg-gray-700 rounded animate-pulse"
+                className="h-12 bg-gray-200 dark:bg-gray-700 rounded-xl animate-pulse"
               />
             ))}
           </div>
         </div>
       </div>
     );
+  }
 
-  if (isError || !product)
+  if (isError || !product) {
     return (
-      <div className="flex flex-col items-center py-32 gap-4">
-        <AlertCircle className="w-12 h-12 text-muted-DEFAULT dark:text-muted-dark" />
-        <p className="text-label-lg font-semibold text-[var(--color-text)]">
+      <div className="max-w-xl mx-auto px-4 py-24 text-center space-y-4">
+        <AlertCircle className="w-12 h-12 text-muted-DEFAULT dark:text-muted-dark mx-auto" />
+        <h1 className="text-xl font-bold text-[var(--color-text)]">
           Product not found
+        </h1>
+        <p className="text-sm text-muted-DEFAULT dark:text-muted-dark">
+          This listing may have been removed or is no longer active.
         </p>
-        <Link
-          href="/products"
-          className="px-5 py-2.5 rounded-xl bg-kridha-primary text-white text-label-sm font-semibold"
-        >
-          ← Back to Products
-        </Link>
+        <Button variant="primary" asChild>
+          <Link href="/products">Back to Products</Link>
+        </Button>
       </div>
     );
+  }
 
   const name =
     lang === "hi" ? (product.nameHi ?? product.nameEn) : product.nameEn;
-  const hasDiscount = !!product.dealDiscountPercent;
-  const isOutOfStock = product.available === 0;
-  const maxQty = product.maxOrderQuantity ?? product.available;
-
-  function handleQtyChange(newQty: number) {
-    setQty(Math.round(newQty));
-    setCartItemId(null); // must re-add if qty changes
-    setCartError("");
-  }
-
-  function handleWindowChange(windowId: string) {
-    setSelectedWin(windowId);
-    setCartItemId(null); // must re-add if window changes
-    setCartError("");
-  }
-
-  function isWindowExpiredToday(
-    window: { endTime: string },
-    selectedDate: string,
-  ): boolean {
-    const todayStr = new Date().toISOString().slice(0, 10);
-    if (selectedDate !== todayStr) return false;
-
-    const now = new Date();
-    const [endH, endM] = window.endTime.split(":").map(Number);
-    const windowEnd = new Date();
-    windowEnd.setHours(endH, endM, 0, 0);
-    return now >= windowEnd;
-  }
-
-  const selectedPickupWindow = product?.pickupWindows?.find(
-    (w) => w.id === effectiveWin,
-  );
+  const hasDiscount =
+    typeof product.dealDiscountPercent === "number" &&
+    product.dealDiscountPercent > 0;
+  const isOutOfStock = product.available <= 0;
+  const reviews = reviewData?.reviews ?? [];
+  const reviewCount = reviewData?.totalCount ?? 0;
+  const avgRating = reviewData?.averageRating ?? 0;
+  const unitLabel = product.unit.toLowerCase();
 
   return (
-    <div className="bg-background-DEFAULT dark:bg-background-dark min-h-screen">
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6">
-        {/* Back */}
-        <Link
-          href="/products"
-          className="inline-flex items-center gap-2 text-label-sm text-muted-DEFAULT dark:text-muted-dark hover:text-kridha-primary transition-colors mb-6"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          {lang === "hi" ? "Products पर जाएं" : "Back to Products"}
-        </Link>
+    <div className="min-h-screen bg-background-DEFAULT dark:bg-background-dark">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-8">
+        {/* Breadcrumb */}
+        <div className="flex items-center justify-between gap-4">
+          <Link
+            href="/products"
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-muted-DEFAULT dark:text-muted-dark hover:text-kridha-primary transition-colors"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            {lang === "hi" ? "सभी उत्पाद" : "Back to Products"}
+          </Link>
+          <button
+            type="button"
+            onClick={() => void handleShare()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border-DEFAULT dark:border-border-dark bg-[var(--color-surface)] dark:bg-surface-dark text-xs font-medium text-[var(--color-text)] hover:border-kridha-primary transition-colors"
+          >
+            <Share2 className="w-3.5 h-3.5" />
+            Share
+          </button>
+        </div>
 
-        {/* Main grid */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12">
-          {/* ── LEFT: Images ───────────────────────────────── */}
-          <div className="space-y-3">
-            {/* Hero */}
-            <div className="relative rounded-2xl overflow-hidden bg-gray-100 dark:bg-gray-800 aspect-[4/3]">
+        {/* Main 2-Column Layout */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+          {/* ── LEFT COLUMN: Gallery + Specs + Seller ────────────────────── */}
+          <div className="lg:col-span-5 space-y-5">
+            {/* Primary Media Card */}
+            <div className="relative rounded-xl overflow-hidden border border-border-DEFAULT dark:border-border-dark bg-[var(--color-surface)] dark:bg-surface-dark aspect-[4/3]">
               {product.imageUrls?.[selectedImg] ? (
                 <Image
                   src={product.imageUrls[selectedImg]}
                   alt={name}
                   fill
-                  sizes="(max-width:1024px) 100vw,50vw"
+                  sizes="(max-width:1024px) 100vw, 42vw"
                   className="object-cover"
                   priority
                 />
               ) : (
-                <div className="absolute inset-0 flex items-center justify-center text-6xl">
-                  📦
+                <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-gradient-to-br from-kridha-secondary/70 to-gray-100 dark:from-kridha-primary/10 dark:to-gray-800">
+                  <span className="text-6xl" aria-hidden>
+                    {CAT_EMOJI[product.category] ?? "📦"}
+                  </span>
+                  <span className="text-xs font-semibold uppercase tracking-wider text-muted-DEFAULT dark:text-muted-dark">
+                    {product.category}
+                  </span>
                 </div>
               )}
-              {/* Deal overlay */}
+
               {hasDiscount && (
-                <div className="absolute top-3 left-3 flex items-center gap-1.5 bg-red-500 text-white px-3 py-1.5 rounded-xl text-label-sm font-bold shadow-lg">
+                <div className="absolute top-3 left-3 inline-flex items-center gap-1 bg-red-600 text-white px-2.5 py-1 rounded-md text-xs font-bold shadow">
                   <Tag className="w-3.5 h-3.5" />
                   {product.dealDiscountPercent}% OFF
                 </div>
               )}
-              {/* Out of stock overlay */}
+
+              {product.isBranded && (
+                <div className="absolute top-3 right-3 inline-flex items-center gap-1 bg-gray-900/80 text-white px-2.5 py-1 rounded-md text-xs font-semibold">
+                  <Award className="w-3.5 h-3.5" />
+                  Branded
+                </div>
+              )}
+
               {isOutOfStock && (
-                <div className="absolute inset-0 bg-black/60 flex items-center justify-center rounded-2xl">
-                  <span className="bg-white text-gray-900 font-bold px-5 py-2 rounded-xl text-label-lg">
+                <div className="absolute inset-0 bg-black/55 flex items-center justify-center">
+                  <span className="bg-white text-gray-900 font-bold px-4 py-1.5 rounded-full text-sm">
                     Out of Stock
                   </span>
                 </div>
               )}
-              {/* Branded badge */}
-              {product.isBranded && (
-                <div className="absolute top-3 right-3 flex items-center gap-1 bg-blue-600 text-white px-2.5 py-1 rounded-lg text-label-xs font-bold">
-                  <Award className="w-3 h-3" />
-                  Branded
-                </div>
-              )}
-              {/* Share */}
-              <button
-                onClick={() =>
-                  navigator.share?.({ title: name, url: window.location.href })
-                }
-                className="absolute bottom-3 right-3 p-2 rounded-xl bg-white/80 dark:bg-gray-900/80 text-gray-700 dark:text-gray-300 hover:bg-white dark:hover:bg-gray-900 transition-colors"
-                aria-label="Share"
-              >
-                <Share2 className="w-4 h-4" />
-              </button>
             </div>
 
             {/* Thumbnails */}
@@ -565,11 +429,15 @@ export default function ProductDetailPage({
                     key={src}
                     type="button"
                     onClick={() => setSelectedImg(i)}
-                    className={`relative w-20 h-16 rounded-xl overflow-hidden flex-shrink-0 border-2 transition-all ${i === selectedImg ? "border-kridha-primary shadow-md" : "border-transparent opacity-70 hover:opacity-100 hover:border-border-DEFAULT dark:hover:border-border-dark"}`}
+                    className={`relative w-20 h-16 rounded-lg overflow-hidden flex-shrink-0 border-2 transition-colors ${
+                      i === selectedImg
+                        ? "border-kridha-primary"
+                        : "border-transparent opacity-70 hover:opacity-100"
+                    }`}
                   >
                     <Image
                       src={src}
-                      alt={`Image ${i + 1}`}
+                      alt={`${name} view ${i + 1}`}
                       fill
                       className="object-cover"
                     />
@@ -578,573 +446,543 @@ export default function ProductDetailPage({
               </div>
             )}
 
-            {/* ── DESCRIPTION ─────────────────────────────────────── */}
-            {product.description && (
-              <div className="mt-10 bg-[var(--color-surface)] dark:bg-surface-dark border border-border-DEFAULT dark:border-border-dark rounded-2xl overflow-hidden">
-                <button
-                  type="button"
-                  onClick={() => setDescExpanded((p) => !p)}
-                  className="w-full flex items-center justify-between px-5 py-4 hover:bg-gray-50 dark:hover:bg-gray-800/30 transition-colors"
-                >
-                  <h2 className="text-label-lg font-bold text-[var(--color-text)]">
-                    {lang === "hi" ? "Product Details" : "Product Details"}
-                  </h2>
-                  {descExpanded ? (
-                    <ChevronUp className="w-5 h-5 text-muted-DEFAULT dark:text-muted-dark" />
-                  ) : (
-                    <ChevronDown className="w-5 h-5 text-muted-DEFAULT dark:text-muted-dark" />
-                  )}
-                </button>
-                {descExpanded && (
-                  <div className="px-5 pb-5">
-                    <p className="text-label-sm text-[var(--color-text)] leading-relaxed whitespace-pre-line">
-                      {product.description}
+            {/* Specifications & Description Card */}
+            <div className="rounded-xl border border-border-DEFAULT dark:border-border-dark bg-[var(--color-surface)] dark:bg-surface-dark p-5 space-y-4">
+              <div className="flex items-center gap-2 text-sm font-bold text-[var(--color-text)]">
+                <Package className="w-4 h-4 text-kridha-primary" />
+                Product Specifications
+              </div>
+              {product.description && (
+                <p className="text-sm text-muted-DEFAULT dark:text-muted-dark leading-relaxed">
+                  {product.description}
+                </p>
+              )}
+              <dl className="grid grid-cols-2 gap-3 pt-2 border-t border-border-DEFAULT dark:border-border-dark text-xs">
+                <div className="bg-background-DEFAULT dark:bg-gray-800/60 rounded-lg p-3">
+                  <dt className="text-muted-DEFAULT dark:text-muted-dark">
+                    Unit
+                  </dt>
+                  <dd className="font-semibold text-[var(--color-text)] mt-0.5">
+                    {product.unit}
+                  </dd>
+                </div>
+                <div className="bg-background-DEFAULT dark:bg-gray-800/60 rounded-lg p-3">
+                  <dt className="text-muted-DEFAULT dark:text-muted-dark">
+                    Minimum Order
+                  </dt>
+                  <dd className="font-semibold text-[var(--color-text)] mt-0.5">
+                    {product.minOrderQuantity} {unitLabel}
+                  </dd>
+                </div>
+                <div className="bg-background-DEFAULT dark:bg-gray-800/60 rounded-lg p-3">
+                  <dt className="text-muted-DEFAULT dark:text-muted-dark">
+                    Order Step
+                  </dt>
+                  <dd className="font-semibold text-[var(--color-text)] mt-0.5">
+                    +{product.unitIncrement} {unitLabel}
+                  </dd>
+                </div>
+                <div className="bg-background-DEFAULT dark:bg-gray-800/60 rounded-lg p-3">
+                  <dt className="text-muted-DEFAULT dark:text-muted-dark">
+                    Available Stock
+                  </dt>
+                  <dd className="font-semibold text-emerald-700 dark:text-emerald-400 mt-0.5">
+                    {product.available.toLocaleString("en-IN")} {unitLabel}
+                  </dd>
+                </div>
+              </dl>
+            </div>
+
+            {/* Verified Supplier Card */}
+            {product.seller && (
+              <div className="rounded-xl border border-border-DEFAULT dark:border-border-dark bg-[var(--color-surface)] dark:bg-surface-dark p-4 flex items-center gap-3.5">
+                <div className="w-11 h-11 rounded-lg bg-kridha-secondary dark:bg-kridha-primary/15 flex items-center justify-center font-bold text-kridha-primary text-lg flex-shrink-0">
+                  {product.seller.storeName.charAt(0)}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <Store className="w-3.5 h-3.5 text-kridha-primary flex-shrink-0" />
+                    <p className="font-semibold text-sm text-[var(--color-text)] truncate">
+                      {product.seller.storeName}
                     </p>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mt-4 pt-4 border-t border-gray-100 dark:border-gray-800">
-                      {[
-                        { l: "Unit", v: product.unit },
-                        {
-                          l: "Min Order",
-                          v: `${product.minOrderQuantity} ${product.unit}`,
-                        },
-                        {
-                          l: "Increment",
-                          v: `${product.unitIncrement} ${product.unit}`,
-                        },
-                        ...(product.maxOrderQuantity
-                          ? [
-                              {
-                                l: "Max Order",
-                                v: `${product.maxOrderQuantity} ${product.unit}`,
-                              },
-                            ]
-                          : []),
-                      ].map((row) => (
-                        <div
-                          key={row.l}
-                          className="bg-gray-50 dark:bg-gray-800/50 rounded-xl p-3"
-                        >
-                          <p className="text-label-xs text-muted-DEFAULT dark:text-muted-dark">
-                            {row.l}
-                          </p>
-                          <p className="font-semibold text-label-sm text-[var(--color-text)] mt-0.5">
-                            {row.v}
-                          </p>
-                        </div>
-                      ))}
-                    </div>
                   </div>
-                )}
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-DEFAULT dark:text-muted-dark mt-1">
+                    <span className="inline-flex items-center gap-1">
+                      <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
+                      {product.seller.sellerRating.toFixed(1)} rating
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      {product.seller.reliabilityScore}% reliable
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <MapPin className="w-3 h-3" />
+                      {product.city}
+                    </span>
+                  </div>
+                </div>
               </div>
             )}
           </div>
 
-          {/* ── RIGHT: Product info + actions ──────────────── */}
-          <div className="space-y-5">
-            {/* Category + city */}
-            <div className="flex items-center gap-2 text-label-sm flex-wrap">
-              <span className="px-2.5 py-1 rounded-lg bg-kridha-secondary dark:bg-kridha-primary/10 text-kridha-primary font-medium capitalize">
-                {product.category.toLowerCase()}
-              </span>
-              <span className="flex items-center gap-1 text-muted-DEFAULT dark:text-muted-dark">
-                <MapPin className="w-3.5 h-3.5" />
-                {product.city}
-              </span>
-              {product.distance_km > 0 && (
-                <span className="text-muted-DEFAULT dark:text-muted-dark">
-                  {product.distance_km.toFixed(1)} km away
+          {/* ── RIGHT COLUMN: Pricing, Tiers, Order Configuration, CTAs ─── */}
+          <div className="lg:col-span-7 space-y-5">
+            {/* Title & Meta */}
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="px-2.5 py-0.5 rounded-md bg-kridha-secondary dark:bg-kridha-primary/15 text-kridha-primary font-semibold uppercase tracking-wide">
+                  {product.category}
                 </span>
-              )}
-            </div>
+                <span className="inline-flex items-center gap-1 text-muted-DEFAULT dark:text-muted-dark">
+                  <MapPin className="w-3.5 h-3.5" />
+                  {product.city}
+                </span>
+                {reviewCount > 0 && (
+                  <span className="inline-flex items-center gap-1 font-medium text-[var(--color-text)]">
+                    <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
+                    {avgRating.toFixed(1)} ({reviewCount})
+                  </span>
+                )}
+              </div>
 
-            {/* Name */}
-            <div>
-              <h1 className="text-h3 font-bold text-[var(--color-text)] leading-tight">
+              <h1 className="text-2xl sm:text-3xl font-bold text-[var(--color-text)] tracking-tight">
                 {name}
               </h1>
               {product.nameHi && lang === "en" && (
-                <p className="text-label-sm text-muted-DEFAULT dark:text-muted-dark mt-1">
+                <p className="text-sm text-muted-DEFAULT dark:text-muted-dark">
                   {product.nameHi}
                 </p>
               )}
-              {/* Rating summary */}
-              {avgRating > 0 && (
-                <StarRating rating={avgRating} count={reviewCount} size="md" />
+              {product.dealExpiresAt && (
+                <div className="pt-1">
+                  <DealCountdown expiresAt={product.dealExpiresAt} />
+                </div>
               )}
             </div>
 
-            {/* Deal countdown */}
-            {product.dealExpiresAt && (
-              <DealCountdown expiresAt={product.dealExpiresAt} />
-            )}
-
-            {/* Purchase Card */}
-            <div className="rounded-2xl border border-border-DEFAULT dark:border-border-dark bg-[var(--color-surface)] dark:bg-surface-dark p-5 space-y-5">
-              {/* Price */}
-              <div>
-                <div className="flex items-end gap-2">
-                  <span className="text-h2 font-bold text-kridha-primary">
-                    ₹
-                    {(discountedUnitPrice ?? unitPrice).toLocaleString("en-IN")}
-                  </span>
-
-                  {hasDiscount && (
-                    <span className="line-through text-label-md text-muted-DEFAULT dark:text-muted-dark">
-                      ₹{unitPrice}
-                    </span>
-                  )}
-
-                  <span className="text-label-sm text-muted-DEFAULT">
-                    /{product.unit}
-                  </span>
-                </div>
-
-                {effectiveQty > 1 && (
-                  <p className="mt-1 text-label-sm">
-                    Total
-                    <span className="font-bold ml-2">
-                      ₹{totalPrice.toLocaleString("en-IN")}
-                    </span>
-                  </p>
-                )}
-              </div>
-
-              {/* divider */}
-
-              <div className="border-t border-border-DEFAULT dark:border-border-dark" />
-
-              {/* Stock */}
-
-              <div className="flex items-center justify-between">
-                <span className="text-label-sm text-muted-DEFAULT">
-                  Available
-                </span>
-
-                <span className="font-semibold text-green-600">
-                  {product.available} {product.unit}
-                </span>
-              </div>
-
-              {/* divider */}
-
-              <div className="border-t border-border-DEFAULT dark:border-border-dark" />
-
-              {/* Quantity */}
-
-              <div className="flex items-center justify-between">
+            {/* Pricing + Bulk Tiers Card */}
+            <div className="rounded-xl border border-border-DEFAULT dark:border-border-dark bg-[var(--color-surface)] dark:bg-surface-dark p-5 space-y-4">
+              <div className="flex flex-wrap items-end justify-between gap-4">
                 <div>
-                  <p className="font-semibold">Quantity</p>
-
-                  <p className="text-label-xs text-muted-DEFAULT">
-                    Minimum: {product.minOrderQuantity}
+                  <p className="text-xs font-medium text-muted-DEFAULT dark:text-muted-dark mb-1">
+                    Current Unit Rate
                   </p>
+                  <div className="flex items-baseline gap-2">
+                    <span className="text-3xl font-bold text-kridha-primary">
+                      ₹{effectiveUnitPrice.toLocaleString("en-IN")}
+                    </span>
+                    {hasDiscount && baseUnitPrice > effectiveUnitPrice && (
+                      <span className="text-base line-through text-muted-DEFAULT dark:text-muted-dark">
+                        ₹{baseUnitPrice.toLocaleString("en-IN")}
+                      </span>
+                    )}
+                    <span className="text-sm text-muted-DEFAULT dark:text-muted-dark">
+                      / {unitLabel}
+                    </span>
+                  </div>
                 </div>
 
-                <QtyStep
-                  value={effectiveQty}
-                  min={product.minOrderQuantity}
-                  max={maxQty}
-                  step={product.unitIncrement}
-                  onChange={handleQtyChange}
-                />
-              </div>
-            </div>
-
-            {/* Pickup window */}
-            {(product.pickupWindows?.length ?? 0) > 0 && (
-              <div>
-                <p className="text-label-md font-semibold text-[var(--color-text)] mb-2">
-                  {lang === "hi" ? "Pickup Window" : "Pickup Window"}
-                </p>
-                <Popover open={pickupOpen} onOpenChange={setPickupOpen}>
-                  <PopoverTrigger asChild>
-                    <button
-                      type="button"
-                      className="w-full flex items-center justify-between rounded-xl border border-border-DEFAULT dark:border-border-dark bg-[var(--color-surface)] dark:bg-surface-dark px-4 py-3 hover:border-kridha-primary transition"
-                    >
-                      <div className="text-left">
-                        <p className="text-label-sm font-semibold text-[var(--color-text)]">
-                          {selectedPickupWindow
-                            ? lang === "hi"
-                              ? selectedPickupWindow.labelHi
-                              : selectedPickupWindow.labelEn
-                            : "Select Pickup Window"}
-                        </p>
-
-                        {selectedPickupWindow && (
-                          <p className="text-label-xs text-muted-DEFAULT dark:text-muted-dark">
-                            {selectedPickupWindow.startTime} –{" "}
-                            {selectedPickupWindow.endTime}
-                          </p>
-                        )}
-                      </div>
-
-                      <ChevronDown
-                        className={`w-4 h-4 transition-transform ${
-                          pickupOpen ? "rotate-180" : ""
-                        }`}
-                      />
-                    </button>
-                  </PopoverTrigger>
-
-                  <PopoverContent
-                    align="start"
-                    className="w-[380px] p-2 rounded-xl border border-border-DEFAULT dark:border-border-dark bg-[var(--color-surface)] dark:bg-surface-dark shadow-xl"
-                  >
-                    <div className="space-y-2">
-                      {product.pickupWindows?.map((window) => {
-                        const expired = isWindowExpiredToday(
-                          window,
-                          pickupDate,
-                        );
-
-                        return (
-                          <button
-                            key={window.id}
-                            type="button"
-                            disabled={expired}
-                            onClick={() => {
-                              handleWindowChange(window.id);
-                              setPickupOpen(false);
-                            }}
-                            className={`w-full flex items-start justify-between rounded-lg border px-3 py-3 transition
-${
-  effectiveWin === window.id
-    ? "border-kridha-primary bg-kridha-primary/10"
-    : "border-border-DEFAULT dark:border-border-dark hover:border-kridha-primary/40 hover:bg-gray-50 dark:hover:bg-gray-800"
-}
-${expired ? "opacity-40 cursor-not-allowed" : ""}
-`}
-                          >
-                            <div>
-                              <p
-                                className={`font-medium text-label-sm ${
-                                  effectiveWin === window.id
-                                    ? "text-kridha-primary"
-                                    : "text-[var(--color-text)]"
-                                }`}
-                              >
-                                {lang === "hi"
-                                  ? window.labelHi
-                                  : window.labelEn}
-                              </p>
-
-                              <p className="text-label-xs text-muted-DEFAULT dark:text-muted-dark">
-                                {window.startTime} – {window.endTime}
-                              </p>
-
-                              <p className="text-[10px] text-muted-DEFAULT dark:text-muted-dark mt-1">
-                                {window.daysActive
-                                  .map(
-                                    (d) =>
-                                      DAYS_MAP[d][lang === "hi" ? "hi" : "en"],
-                                  )
-                                  .join(", ")}
-                              </p>
-                            </div>
-
-                            {effectiveWin === window.id && (
-                              <div className="mt-1 flex h-5 w-5 items-center justify-center rounded-full bg-kridha-primary">
-                                <Check className="w-3 h-3 text-white" />
-                              </div>
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </PopoverContent>
-                </Popover>
-              </div>
-            )}
-
-            {/* Pickup date */}
-            <div>
-              <p className="text-label-md font-semibold text-[var(--color-text)] mb-2 flex items-center gap-1.5">
-                <Calendar className="w-4 h-4 text-kridha-primary" />
-                {lang === "hi" ? "Pickup Date" : "Pickup Date"}
-              </p>
-              {effectiveWin &&
-                product.pickupWindows &&
-                (() => {
-                  const win = product.pickupWindows.find(
-                    (w) => w.id === effectiveWin,
-                  );
-                  if (!win) return null;
-                  const dayNames = [
-                    "",
-                    "Mon",
-                    "Tue",
-                    "Wed",
-                    "Thurs",
-                    "Fri",
-                    "Sat",
-                    "Sun",
-                  ];
-                  const activeDayNames = win.daysActive
-                    .map((d) => dayNames[d])
-                    .join(",");
-                  return (
-                    <p className="text-label-xs text-muted-DEFAULT dark:text-muted-dark mb-2">
-                      Available: {activeDayNames}
-                    </p>
-                  );
-                })()}
-              <input
-                type="date"
-                value={pickupDate}
-                onChange={(e) => {
-                  const newDate = e.target.value;
-                  setPickupDate(newDate);
-                  setCartItemId(null);
-                  setCartError("");
-
-                  // Clear selected window if it's now expired for the new date
-                  if (selectedWin && product?.pickupWindows) {
-                    const win = product.pickupWindows.find(
-                      (w) => w.id === selectedWin,
-                    );
-                    if (win && isWindowExpiredToday(win, newDate)) {
-                      setSelectedWin("");
-                    }
-                  }
-                }}
-                min={new Date().toISOString().slice(0, 10)}
-                max={(() => {
-                  const d = new Date();
-                  d.setDate(d.getDate() + 30);
-                  return d.toISOString().slice(0, 10);
-                })()}
-                className="w-full px-3 py-2.5 rounded-xl border border-border-DEFAULT dark:border-border-dark bg-[var(--color-surface)] dark:bg-surface-dark text-label-sm text-[var(--color-text)] focus:outline-none focus:ring-2 focus:ring-kridha-primary/30"
-              />
-              {pickupDate === new Date().toISOString().slice(0, 10) &&
-                new Date().getHours() >= 19 && (
-                  <p className="text-label-xs text-amber-600 dark:text-amber-400">
-                    ⚠️ It&apos;s late — confirm the seller still accepts same-day
-                    pickup.
+                <div className="text-left sm:text-right bg-background-DEFAULT dark:bg-gray-800/60 px-4 py-2.5 rounded-lg border border-border-DEFAULT dark:border-border-dark">
+                  <p className="text-xs text-muted-DEFAULT dark:text-muted-dark">
+                    Order Subtotal ({effectiveQty} {unitLabel})
                   </p>
-                )}
-            </div>
+                  <p className="text-lg font-bold text-[var(--color-text)]">
+                    ₹{totalPrice.toLocaleString("en-IN")}
+                  </p>
+                  <p className="text-[11px] text-kridha-primary font-medium">
+                    Est. Booking Advance: ₹{advancePreview.toLocaleString("en-IN")}
+                  </p>
+                </div>
+              </div>
 
-            {/* ── Add to cart / in cart state ────────────────────────────────────── */}
-            <div className="space-y-3">
-              {cartError && (
-                <div className="flex items-center gap-2 px-4 py-3 rounded-xl bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-400 text-label-sm">
-                  <AlertCircle className="w-4 h-4 flex-shrink-0" />
-                  {cartError}
+              {/* Bulk Price Tiers */}
+              {sortedTiers.length > 0 && (
+                <div className="pt-4 border-t border-border-DEFAULT dark:border-border-dark">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-muted-DEFAULT dark:text-muted-dark mb-2.5">
+                    Wholesale Price Tiers
+                  </p>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                    {sortedTiers.map((tier) => {
+                      const tierEffective = applyDeal(
+                        tier.pricePerUnit,
+                        product.dealDiscountPercent ?? null,
+                      );
+                      const isActive =
+                        effectiveQty >= tier.minQty &&
+                        (tier.maxQty == null || effectiveQty <= tier.maxQty);
+                      return (
+                        <button
+                          key={tier.id}
+                          type="button"
+                          onClick={() => {
+                            const target = Math.min(
+                              maxQty,
+                              Math.max(minQty, Math.ceil(tier.minQty)),
+                            );
+                            setQty(target);
+                            setCartItemId(null);
+                            setCartError("");
+                          }}
+                          className={`text-left p-3 rounded-lg border transition-colors ${
+                            isActive
+                              ? "border-kridha-primary bg-kridha-secondary/60 dark:bg-kridha-primary/15"
+                              : "border-border-DEFAULT dark:border-border-dark hover:border-kridha-primary/50"
+                          }`}
+                        >
+                          <p className="text-xs text-muted-DEFAULT dark:text-muted-dark">
+                            {tier.maxQty
+                              ? `${tier.minQty}–${tier.maxQty} ${unitLabel}`
+                              : `${tier.minQty}+ ${unitLabel}`}
+                          </p>
+                          <p
+                            className={`text-sm font-bold mt-0.5 ${
+                              isActive
+                                ? "text-kridha-primary"
+                                : "text-[var(--color-text)]"
+                            }`}
+                          >
+                            ₹{tierEffective.toLocaleString("en-IN")}
+                            <span className="text-xs font-normal text-muted-DEFAULT">
+                              /{unitLabel}
+                            </span>
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
+            </div>
 
-              {cartItemId ? (
-                // Fix 4: persistent "in cart" state — does not disappear
-                <div className="space-y-2">
-                  <div className="flex items-center gap-2 px-4 py-3 rounded-xl bg-green-50 dark:bg-green-950/20 border border-green-200 dark:border-green-800 text-green-700 dark:text-green-400 text-label-sm font-semibold">
-                    <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
-                    Added to cart!
-                  </div>
-                  <div className="flex gap-2">
-                    <Button
-                      variant="outline"
-                      size="md"
-                      className="flex-1"
-                      onClick={async () => {
-                        if (cartItemId) {
-                          try {
-                            await api.delete(`/cart/${cartItemId}`);
-                          } catch {
-                            /* ignore — item may already be gone */
-                          }
-                        }
-                        setCartItemId(null);
-                        setCartError("");
-                      }}
-                    >
-                      Change Selection
-                    </Button>
-                    <Link href="/cart" className="flex-1">
-                      <Button variant="primary" size="md" className="w-full">
-                        <ShoppingCart className="w-4 h-4" />
-                        View Cart
-                      </Button>
-                    </Link>
-                  </div>
+            {/* Order Configuration Card: Quantity + Pickup Window + Pickup Date */}
+            <div className="rounded-xl border border-border-DEFAULT dark:border-border-dark bg-[var(--color-surface)] dark:bg-surface-dark p-5 space-y-5">
+              {/* Step 1: Quantity */}
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <p className="text-sm font-semibold text-[var(--color-text)]">
+                    1. Select Quantity
+                  </p>
+                  <p className="text-xs text-muted-DEFAULT dark:text-muted-dark">
+                    Min {minQty} {unitLabel} · Step +{stepQty} {unitLabel}
+                  </p>
                 </div>
-              ) : (
-                <div className="flex gap-3">
-                  {/* Favourite */}
+                <div className="inline-flex items-center rounded-lg border border-border-DEFAULT dark:border-border-dark overflow-hidden">
                   <button
                     type="button"
-                    onClick={() => toggleFav.mutate()}
-                    disabled={toggleFav.isPending}
-                    className={`p-3 rounded-xl border transition-all flex-shrink-0 ${
-                      isFaved
-                        ? "bg-red-50 dark:bg-red-950/20 border-red-200 dark:border-red-800 text-red-500"
-                        : "border-border-DEFAULT dark:border-border-dark text-muted-DEFAULT dark:text-muted-dark hover:border-red-300 dark:hover:border-red-700 hover:text-red-500"
-                    }`}
-                    aria-label={isFaved ? "Remove from saved" : "Save product"}
+                    aria-label="Decrease quantity"
+                    disabled={effectiveQty <= minQty || isOutOfStock}
+                    onClick={() => {
+                      setQty(Math.max(minQty, effectiveQty - stepQty));
+                      setCartItemId(null);
+                      setCartError("");
+                    }}
+                    className="w-10 h-10 flex items-center justify-center bg-gray-50 dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-40"
                   >
-                    <Heart
-                      className={`w-5 h-5 ${isFaved ? "fill-current" : ""}`}
-                    />
+                    <Minus className="w-4 h-4" />
                   </button>
-
-                  {/* Add to cart */}
-                  <Button
-                    variant="primary"
-                    size="md"
-                    className="flex-1"
-                    onClick={handleAddToCart}
-                    disabled={
-                      isOutOfStock ||
-                      !effectiveWin ||
-                      !pickupDate ||
-                      addToCart.isPending
-                    }
-                    loading={addToCart.isPending}
-                  >
-                    <ShoppingCart className="w-4 h-4" />
-                    {isOutOfStock
-                      ? "Out of Stock"
-                      : addToCart.isPending
-                        ? "Adding..."
-                        : lang === "hi"
-                          ? "कार्ट में जोड़ें"
-                          : "Add to Cart"}
-                  </Button>
-                </div>
-              )}
-            </div>
-
-            {/* Seller card */}
-            {product.seller && (
-              <div className="rounded-xl border border-border-DEFAULT dark:border-border-dark bg-[var(--color-surface)] dark:bg-surface-dark p-4">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <div className="w-11 h-11 rounded-xl bg-kridha-primary/10 flex items-center justify-center font-bold text-kridha-primary">
-                      {product.seller.storeName[0]}
-                    </div>
-
-                    <div>
-                      <p className="font-semibold">
-                        {product.seller.storeName}
-                      </p>
-
-                      <div className="flex items-center gap-3 text-label-xs text-muted-DEFAULT">
-                        <span>⭐ {product.seller.sellerRating.toFixed(1)}</span>
-
-                        <span>
-                          ✓ {product.seller.reliabilityScore}% Reliable
-                        </span>
-                      </div>
-                    </div>
+                  <div className="px-4 h-10 flex items-center justify-center text-sm font-bold text-[var(--color-text)] min-w-[88px]">
+                    {effectiveQty} {unitLabel}
                   </div>
-
-                  <Link
-                    href={`/sellers/${product.seller.id}`}
-                    className="text-kridha-primary text-label-sm font-medium"
+                  <button
+                    type="button"
+                    aria-label="Increase quantity"
+                    disabled={effectiveQty >= maxQty || isOutOfStock}
+                    onClick={() => {
+                      setQty(Math.min(maxQty, effectiveQty + stepQty));
+                      setCartItemId(null);
+                      setCartError("");
+                    }}
+                    className="w-10 h-10 flex items-center justify-center bg-gray-50 dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-40"
                   >
-                    Store →
-                  </Link>
+                    <Plus className="w-4 h-4" />
+                  </button>
                 </div>
               </div>
-            )}
 
-            {/* Trust badges */}
-            <div className="grid grid-cols-3 gap-2">
-              {[
-                {
-                  icon: <Truck className="w-4 h-4" />,
-                  en: "Self pickup",
-                  hi: "Self Pickup",
-                },
-                {
-                  icon: <Shield className="w-4 h-4" />,
-                  en: "Secure pay",
-                  hi: "Secure Payment",
-                },
-                {
-                  icon: <CheckCircle2 className="w-4 h-4" />,
-                  en: "Verified seller",
-                  hi: "Verified Seller",
-                },
-              ].map((b, i) => (
-                <div
-                  key={i}
-                  className="flex flex-col items-center gap-1 p-2.5 bg-gray-50 dark:bg-gray-800/50 rounded-xl text-center"
+              {/* Step 2: Pickup Date */}
+              <div className="pt-4 border-t border-border-DEFAULT dark:border-border-dark">
+                <label
+                  htmlFor="pickup-date"
+                  className="text-sm font-semibold text-[var(--color-text)] mb-2 flex items-center gap-1.5"
                 >
-                  <span className="text-kridha-primary">{b.icon}</span>
-                  <span className="text-[10px] text-muted-DEFAULT dark:text-muted-dark font-medium">
-                    {lang === "hi" ? b.hi : b.en}
-                  </span>
+                  <Calendar className="w-4 h-4 text-kridha-primary" />
+                  2. Choose Pickup Date
+                </label>
+                <input
+                  id="pickup-date"
+                  type="date"
+                  value={pickupDate}
+                  min={getLocalTodayIso()}
+                  max={getMaxDateIso()}
+                  onChange={(e) => {
+                    const nextDate = e.target.value;
+                    setPickupDate(nextDate);
+                    setCartItemId(null);
+                    setCartError("");
+                  }}
+                  className="w-full sm:w-64 px-3.5 py-2.5 rounded-lg border border-border-DEFAULT dark:border-border-dark bg-background-DEFAULT dark:bg-gray-900/50 text-sm text-[var(--color-text)] outline-none focus:border-kridha-primary focus:ring-2 focus:ring-kridha-primary/20"
+                />
+              </div>
+
+              {/* Step 3: Pickup Window Cards */}
+              {(product.pickupWindows?.length ?? 0) > 0 && (
+                <div className="pt-4 border-t border-border-DEFAULT dark:border-border-dark">
+                  <p className="text-sm font-semibold text-[var(--color-text)] mb-2.5 flex items-center gap-1.5">
+                    <Clock className="w-4 h-4 text-kridha-primary" />
+                    3. Choose Pickup Time Slot (IST)
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {product.pickupWindows!.map((win) => {
+                      const expired = isWindowExpiredToday(
+                        win.endTime,
+                        pickupDate,
+                      );
+                      const selected = effectiveWin === win.id;
+                      return (
+                        <button
+                          key={win.id}
+                          type="button"
+                          disabled={expired}
+                          onClick={() => {
+                            setSelectedWin(win.id);
+                            setCartItemId(null);
+                            setCartError("");
+                          }}
+                          className={`text-left p-3.5 rounded-lg border transition-colors ${
+                            selected && !expired
+                              ? "border-kridha-primary bg-kridha-secondary/60 dark:bg-kridha-primary/15"
+                              : "border-border-DEFAULT dark:border-border-dark hover:border-kridha-primary/50"
+                          } ${expired ? "opacity-45 cursor-not-allowed" : ""}`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-sm font-semibold text-[var(--color-text)]">
+                              {lang === "hi" ? win.labelHi : win.labelEn}
+                            </span>
+                            {selected && !expired && (
+                              <span className="w-5 h-5 rounded-full bg-kridha-primary text-white flex items-center justify-center">
+                                <Check className="w-3 h-3" />
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs font-mono text-kridha-primary font-semibold mt-0.5">
+                            {win.startTime} – {win.endTime} IST
+                            {expired ? " (Closed today)" : ""}
+                          </p>
+                          <p className="text-[11px] text-muted-DEFAULT dark:text-muted-dark mt-1">
+                            {win.daysActive
+                              .map(
+                                (d) =>
+                                  DAYS_MAP[d]?.[lang === "hi" ? "hi" : "en"] ??
+                                  "",
+                              )
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              ))}
+              )}
+
+              {/* Errors & Action Buttons */}
+              <div className="pt-4 border-t border-border-DEFAULT dark:border-border-dark space-y-3">
+                {cartError && (
+                  <div className="flex items-start gap-2 px-3.5 py-2.5 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-xs font-medium">
+                    <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                    <span>{cartError}</span>
+                  </div>
+                )}
+
+                {cartItemId ? (
+                  <div className="space-y-3">
+                    <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-sm font-semibold">
+                      <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
+                      Added to your cart — ready for checkout
+                    </div>
+                    <div className="flex flex-col sm:flex-row gap-2.5">
+                      <Button variant="primary" size="lg" className="flex-1" asChild>
+                        <Link href="/profile/cart" className="inline-flex items-center gap-2">
+                          <ShoppingCart className="w-4 h-4" />
+                          Go to Cart &amp; Checkout
+                        </Link>
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="lg"
+                        onClick={() => setCartItemId(null)}
+                      >
+                        Add More
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex flex-col sm:flex-row gap-2.5">
+                    <Button
+                      variant="primary"
+                      size="lg"
+                      className="flex-1"
+                      loading={addToCart.isPending}
+                      disabled={
+                        isOutOfStock ||
+                        !effectiveWin ||
+                        !pickupDate ||
+                        addToCart.isPending
+                      }
+                      onClick={() => {
+                        setCartError("");
+                        addToCart.mutate({
+                          productId: id,
+                          quantity: effectiveQty,
+                          pickupWindowId: effectiveWin,
+                          pickupDate,
+                        });
+                      }}
+                    >
+                      <ShoppingCart className="w-4 h-4 mr-2" />
+                      {isOutOfStock
+                        ? "Out of Stock"
+                        : lang === "hi"
+                          ? `कार्ट में जोड़ें · ₹${totalPrice.toLocaleString("en-IN")}`
+                          : `Add to Cart · ₹${totalPrice.toLocaleString("en-IN")}`}
+                    </Button>
+
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="lg"
+                      disabled={toggleFav.isPending}
+                      onClick={() => toggleFav.mutate()}
+                      className={
+                        isFaved
+                          ? "border-red-300 text-red-600 bg-red-50/60 dark:bg-red-950/20"
+                          : ""
+                      }
+                    >
+                      <Heart
+                        className={`w-4 h-4 mr-2 ${isFaved ? "fill-current" : ""}`}
+                      />
+                      {isFaved ? "Saved" : "Save"}
+                    </Button>
+                  </div>
+                )}
+
+                <p className="text-xs text-muted-DEFAULT dark:text-muted-dark text-center sm:text-left">
+                  Pay only the booking advance online. Inspect goods at the
+                  store and pay the remaining balance at pickup.
+                </p>
+              </div>
             </div>
           </div>
         </div>
 
-        {/* ── REVIEWS ─────────────────────────────────────────── */}
-        <div className="mt-10">
-          <div className="flex items-center justify-between mb-6 flex-wrap gap-3">
+        {/* ── REAL CUSTOMER REVIEWS ──────────────────────────────────────────── */}
+        <section className="rounded-xl border border-border-DEFAULT dark:border-border-dark bg-[var(--color-surface)] dark:bg-surface-dark p-6">
+          <div className="flex items-center justify-between gap-4 mb-5">
             <div>
-              <h2 className="text-h5 font-bold text-[var(--color-text)]">
-                {lang === "hi" ? "Reviews" : "Customer Reviews"}
+              <h2 className="text-lg font-bold text-[var(--color-text)]">
+                Verified Buyer Reviews
               </h2>
-              {avgRating > 0 && (
-                <StarRating rating={avgRating} count={reviewCount} size="md" />
-              )}
+              <p className="text-xs text-muted-DEFAULT dark:text-muted-dark">
+                Only buyers who completed pickup can leave a review.
+              </p>
             </div>
+            {reviewCount > 0 && (
+              <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 text-sm font-bold">
+                <Star className="w-4 h-4 fill-amber-400 text-amber-400" />
+                {avgRating.toFixed(1)} · {reviewCount}{" "}
+                {reviewCount === 1 ? "review" : "reviews"}
+              </div>
+            )}
           </div>
 
-          {rLoad && (
+          {rLoad ? (
             <div className="space-y-3">
-              {[...Array(3)].map((_, i) => (
+              {[...Array(2)].map((_, i) => (
                 <div
                   key={i}
-                  className="h-24 bg-gray-200 dark:bg-gray-700 rounded-2xl animate-pulse"
+                  className="h-20 rounded-lg bg-gray-100 dark:bg-gray-800 animate-pulse"
                 />
               ))}
             </div>
-          )}
-
-          {!rLoad && reviews.length === 0 && (
-            <div className="flex flex-col items-center py-12 gap-3 text-center">
-              <Star className="w-10 h-10 text-muted-DEFAULT dark:text-muted-dark" />
-              <p className="text-label-md font-semibold text-[var(--color-text)]">
-                {lang === "hi" ? "अभी कोई review नहीं" : "No reviews yet"}
+          ) : reviews.length === 0 ? (
+            <div className="py-10 text-center space-y-1.5">
+              <Star className="w-8 h-8 text-muted-DEFAULT/50 mx-auto" />
+              <p className="text-sm font-semibold text-[var(--color-text)]">
+                No reviews yet for this product
               </p>
-              <p className="text-label-sm text-muted-DEFAULT dark:text-muted-dark">
-                {lang === "hi"
-                  ? "Order करें और पहले review दें!"
-                  : "Order and be the first to review!"}
+              <p className="text-xs text-muted-DEFAULT dark:text-muted-dark">
+                Complete a pickup order to share your quality rating.
               </p>
             </div>
-          )}
-
-          {!rLoad && reviews.length > 0 && (
+          ) : (
             <div className="space-y-3">
-              {reviews.map((r) => (
-                <ReviewCard key={r.id} review={r} />
-              ))}
-              <div className="flex gap-3 justify-center mt-4">
-                {reviewPage > 1 && (
-                  <button
-                    onClick={() => setReviewPage((p) => p - 1)}
-                    className="px-4 py-2 rounded-xl border border-border-DEFAULT dark:border-border-dark text-label-sm font-medium text-[var(--color-text)] hover:border-kridha-primary hover:text-kridha-primary transition-colors"
+              {reviews.map((r) => {
+                const reviewerName =
+                  r.buyer?.name ?? r.user?.name ?? "Verified Buyer";
+                return (
+                  <div
+                    key={r.id}
+                    className="p-4 rounded-lg border border-border-DEFAULT dark:border-border-dark bg-background-DEFAULT dark:bg-gray-900/40"
                   >
-                    ← Prev
-                  </button>
-                )}
-                {reviews.length === 5 && (
-                  <button
-                    onClick={() => setReviewPage((p) => p + 1)}
-                    className="px-4 py-2 rounded-xl border border-border-DEFAULT dark:border-border-dark text-label-sm font-medium text-[var(--color-text)] hover:border-kridha-primary hover:text-kridha-primary transition-colors"
-                  >
-                    Load more →
-                  </button>
-                )}
-              </div>
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <span className="text-sm font-semibold text-[var(--color-text)]">
+                        {reviewerName}
+                      </span>
+                      <span className="text-xs text-muted-DEFAULT dark:text-muted-dark">
+                        {new Date(r.createdAt).toLocaleDateString("en-IN", {
+                          day: "numeric",
+                          month: "short",
+                          year: "numeric",
+                        })}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-0.5 mb-2">
+                      {[1, 2, 3, 4, 5].map((star) => (
+                        <Star
+                          key={star}
+                          className={`w-3.5 h-3.5 ${
+                            star <= r.rating
+                              ? "fill-amber-400 text-amber-400"
+                              : "text-gray-300 dark:text-gray-600"
+                          }`}
+                        />
+                      ))}
+                    </div>
+                    {r.comment && (
+                      <p className="text-sm text-muted-DEFAULT dark:text-muted-dark leading-relaxed">
+                        {r.comment}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+
+              {(reviewPage > 1 || reviewData?.meta?.hasMore) && (
+                <div className="flex justify-center gap-3 pt-2">
+                  {reviewPage > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setReviewPage((p) => p - 1)}
+                      className="px-4 py-2 rounded-lg border border-border-DEFAULT dark:border-border-dark text-xs font-semibold hover:border-kridha-primary"
+                    >
+                      ← Previous
+                    </button>
+                  )}
+                  {reviewData?.meta?.hasMore && (
+                    <button
+                      type="button"
+                      onClick={() => setReviewPage((p) => p + 1)}
+                      className="px-4 py-2 rounded-lg border border-border-DEFAULT dark:border-border-dark text-xs font-semibold hover:border-kridha-primary"
+                    >
+                      Next →
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           )}
-        </div>
+        </section>
       </div>
     </div>
   );

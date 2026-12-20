@@ -12,7 +12,7 @@ import { LoginInput, LoginSchema, SignupInput, SignupSchema } from '@/schemas';
 import { api } from '@/lib/api';
 import { useQueryClient } from '@tanstack/react-query';
 import toast from '@/lib/toastNotifications';
-import { AUTH_QUERY_KEY } from '@/hooks/useAuth';
+import { AUTH_QUERY_KEY, fetchCurrentUser } from '@/hooks/useAuth';
 import { startTokenRefresher } from '@/lib/tokenRefresher';
 
 /** Restricts post-login redirects strictly to same-origin relative paths (blocks `//evil.com`). */
@@ -70,9 +70,15 @@ export default function AuthPage({ defaultTab = 'login' }: AuthPageProps) {
         try {
             await api.post('/auth/login', { phone: values.phone, pin: values.pin });
             startTokenRefresher();
-            await qc.invalidateQueries({ queryKey: AUTH_QUERY_KEY });
-            toast.success("Welcome Back to KRIDHA!!!")
-            router.push(redirectUrl);
+            // Eagerly hydrate the canonical auth cache BEFORE navigating so AuthGuard
+            // never observes a stale `null` entry from pre-login browsing.
+            await qc.fetchQuery({
+                queryKey: AUTH_QUERY_KEY,
+                queryFn: fetchCurrentUser,
+                staleTime: 0,
+            });
+            toast.success("Welcome back to Kridha!");
+            router.replace(redirectUrl);
         } catch (err) {
             const e = err as { response?: { status?: number; data?: { code?: string } } };
             const status = e.response?.status;
@@ -110,10 +116,15 @@ export default function AuthPage({ defaultTab = 'login' }: AuthPageProps) {
             // Invalidate stale ['me'] cache before navigating — prevents AuthGuard
             // from reading a null user from a previous failed attempt.
             startTokenRefresher();
-            await qc.invalidateQueries({ queryKey: AUTH_QUERY_KEY });
-            toast.success("Welcome to Kridha !!!")
-
-            router.push(redirectUrl);
+            // Eagerly hydrate the canonical auth cache BEFORE navigating so AuthGuard
+            // never bounces a freshly signed-up user back to /login.
+            await qc.fetchQuery({
+                queryKey: AUTH_QUERY_KEY,
+                queryFn: fetchCurrentUser,
+                staleTime: 0,
+            });
+            toast.success("Account created — welcome to Kridha!");
+            router.replace(redirectUrl);
         } catch (err) {
             const e = err as { response?: { status?: number; data?: { code?: string } } };
             const code = e.response?.data?.code;

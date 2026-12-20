@@ -18,25 +18,37 @@ export async function GET(req: NextRequest) {
       ...(q.sellerId ? { sellerId: q.sellerId } : {}),
     };
 
-    const [reviews, total] = await Promise.all([
+    const [reviews, agg] = await Promise.all([
       prisma.review.findMany({
         where: whereClause,
         include: {
           user: { select: { name: true } },
-          // nameHi returned so frontend can show product name in buyer's language
           product: { select: { nameEn: true, nameHi: true } },
         },
         skip: (safePage - 1) * safeLimit,
         take: safeLimit,
         orderBy: { createdAt: "desc" },
       }),
-      prisma.review.count({ where: whereClause }),
+      prisma.review.aggregate({
+        where: whereClause,
+        _avg: { rating: true },
+        _count: true,
+      }),
     ]);
+
+    const total = agg._count;
+    const averageRating = parseFloat((agg._avg.rating ?? 0).toFixed(1));
+    const formattedReviews = reviews.map((r) => ({
+      ...r,
+      buyer: { name: r.user?.name ?? "Verified Buyer" },
+    }));
 
     return NextResponse.json({
       success: true,
       data: {
-        reviews,
+        reviews: formattedReviews,
+        averageRating,
+        totalCount: total,
         meta: {
           page: safePage,
           limit: safeLimit,

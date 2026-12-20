@@ -2,8 +2,9 @@
  * Client-side authentication & seller-role guard for protected buyer/seller layouts.
  *
  * Behavior:
- * - Waits until `useAuth()` resolves (including silent Axios refresh if access JWT expired).
- * - Redirects unauthenticated visitors to `/login?redirect=<encodedPath>`.
+ * - Waits while `loading` OR while an unauthenticated cache entry is actively revalidating
+ *   (`!isLoggedIn && isFetching`), preventing post-login/signup bounce redirects.
+ * - Redirects confirmed unauthenticated visitors to `/login?redirect=<encodedPath>`.
  * - Redirects non-sellers visiting `requireSeller` pages back to `/profile/dashboard`.
  */
 
@@ -13,22 +14,20 @@ import { useEffect } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { useAuth } from "@/hooks/useAuth";
 
-// Props accepted by `AuthGuard`.
 interface AuthGuardProps {
   children: React.ReactNode;
   requireSeller?: boolean;
 }
 
-/**
- * Protects wrapped routes and ensures unauthenticated/unauthorized content never flashes.
- */
 export function AuthGuard({ children, requireSeller }: AuthGuardProps) {
-  const { isLoggedIn, isSeller, loading } = useAuth();
+  const { isLoggedIn, isSeller, loading, isFetching } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
 
+  const checking = loading || (!isLoggedIn && isFetching);
+
   useEffect(() => {
-    if (loading) return;
+    if (checking) return;
 
     if (!isLoggedIn) {
       router.replace(`/login?redirect=${encodeURIComponent(pathname)}`);
@@ -38,9 +37,9 @@ export function AuthGuard({ children, requireSeller }: AuthGuardProps) {
     if (requireSeller && !isSeller) {
       router.replace("/profile/dashboard");
     }
-  }, [isLoggedIn, isSeller, loading, requireSeller, router, pathname]);
+  }, [checking, isLoggedIn, isSeller, requireSeller, router, pathname]);
 
-  if (loading || !isLoggedIn || (requireSeller && !isSeller)) {
+  if (checking || !isLoggedIn || (requireSeller && !isSeller)) {
     return null;
   }
 

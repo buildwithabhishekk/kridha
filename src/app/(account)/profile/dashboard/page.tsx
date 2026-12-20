@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { useLangStore } from "@/stores/langStore";
+import { AUTH_QUERY_KEY, useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import type { User } from "@/types/dashboard";
@@ -585,29 +586,36 @@ export default function BuyerProfilePage() {
   const [avatarOpen, setAvatarOpen] = useState(false);
   const [delOpen, setDelOpen] = useState(false);
 
-  const { data: user, isLoading } = useQuery<User>({
-    queryKey: ["user-me"],
-    queryFn: () => api.get("/users/me").then((r) => r.data.data),
-    staleTime: 2 * 60 * 1000,
-  });
+  const { user, loading: isLoading } = useAuth();
   const { data: ordersData } = useQuery<{ meta: { total: number } }>({
     queryKey: ["orders-count"],
     queryFn: () => api.get("/orders?limit=1").then((r) => r.data),
     staleTime: 60_000,
+    enabled: Boolean(user),
   });
-  const { data: savedData } = useQuery<{ meta: { total: number } }>({
-    queryKey: ["saved-count"],
-    queryFn: () => api.get("/saved?limit=1").then((r) => r.data.data),
+  const { data: favData } = useQuery<{ meta: { total: number } }>({
+    queryKey: ["saved-count", "FAVOURITE"],
+    queryFn: () =>
+      api.get("/saved?type=FAVOURITE&limit=1").then((r) => r.data.data),
     staleTime: 60_000,
+    enabled: Boolean(user),
+  });
+  const { data: laterData } = useQuery<{ meta: { total: number } }>({
+    queryKey: ["saved-count", "SAVED_FOR_LATER"],
+    queryFn: () =>
+      api.get("/saved?type=SAVED_FOR_LATER&limit=1").then((r) => r.data.data),
+    staleTime: 60_000,
+    enabled: Boolean(user),
   });
   const { data: notifData } = useQuery<{ unreadCount: number }>({
     queryKey: ["notif-count"],
     queryFn: () => api.get("/notifications?limit=1").then((r) => r.data),
     staleTime: 30_000,
+    enabled: Boolean(user),
   });
 
   function inv() {
-    qc.invalidateQueries({ queryKey: ["user-me"] });
+    qc.invalidateQueries({ queryKey: AUTH_QUERY_KEY });
   }
 
   if (isLoading)
@@ -635,16 +643,9 @@ export default function BuyerProfilePage() {
 
   return (
     <div className="max-w-3xl mx-auto px-4 sm:px-6 py-6 space-y-6">
-      {/* Hero */}
+      {/* Profile Header */}
       <div className="bg-[var(--color-surface)] dark:bg-surface-dark border border-border-DEFAULT dark:border-border-dark rounded-2xl overflow-hidden">
-        <div className="relative h-24 w-full rounded-2xl overflow-hidden mb-3">
-                    <Image
-                      src= "/images/kridha_logo_footer.png"
-                      alt= "kridha"
-                      fill
-                      className="object-cover"
-                    />
-                </div>
+        <div className="h-20 w-full bg-gradient-to-r from-kridha-primary/20 via-kridha-secondary to-kridha-primary/10 dark:from-kridha-primary/25 dark:via-kridha-primary/10 dark:to-transparent" />
         <div className="px-5 pb-5 -mt-10 flex items-end justify-between gap-4 flex-wrap">
           <div className="relative">
             <button
@@ -694,10 +695,12 @@ export default function BuyerProfilePage() {
               className="flex items-center gap-1.5 px-4 py-2 rounded-xl border border-kridha-primary text-kridha-primary text-label-sm font-semibold hover:bg-kridha-secondary dark:hover:bg-kridha-primary/10 transition-all"
             >
               <Pencil className="w-3.5 h-3.5" />
-              Edit
+              Edit Profile
             </button>
             <Link
               href="/profile/notifications"
+              aria-label="Notifications"
+              title="Notifications"
               className="relative p-2.5 rounded-xl border border-border-DEFAULT dark:border-border-dark hover:border-kridha-primary hover:bg-kridha-secondary dark:hover:bg-kridha-primary/10 transition-all"
             >
               <Bell className="w-5 h-5 text-[var(--color-text)]" />
@@ -722,13 +725,13 @@ export default function BuyerProfilePage() {
         <StatCard
           icon={<Heart className="w-4 h-4" />}
           label={lang === "hi" ? "Favourites" : "Favourites"}
-          value={savedData?.meta?.total ?? 0}
+          value={favData?.meta?.total ?? 0}
           href="/profile/favorites?type=FAVOURITE"
         />
         <StatCard
           icon={<BookmarkIcon className="w-4 h-4" />}
-          label={lang === "hi" ? "Saved" : "Saved"}
-          value={0}
+          label={lang === "hi" ? "Saved Later" : "Saved Later"}
+          value={laterData?.meta?.total ?? 0}
           href="/profile/favorites?type=SAVED_FOR_LATER"
         />
       </div>

@@ -36,7 +36,7 @@ const accountNav = [
 const bottomTabs = [
   { href: "/profile/dashboard", label: "Dashboard", icon: User },
   { href: "/profile/cart", label: "Cart", icon: ShoppingCart },
-  { href: "/products", label: "", icon: Search },
+  { href: "/products", label: "Browse", icon: Search },
   { href: "/profile/orders", label: "My Orders", icon: Box },
   { href: "#", label: "More", icon: ListCollapse },
 ];
@@ -121,12 +121,13 @@ export default function AccountLayout({
             <div className="flex items-center gap-2">
               <LanguageToggle />
               <ThemeToggle />
-              <button
-                type="button"
+              <Link
+                href="/profile/notifications"
+                aria-label="Notifications"
                 className="p-2 rounded-btn hover:bg-kridha-primary/20 transition"
               >
                 <Bell className="w-5 h-5 text-[var(--color-text-muted)]" />
-              </button>
+              </Link>
             </div>
           </div>
 

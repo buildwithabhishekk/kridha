@@ -126,12 +126,13 @@ export default function AccountLayout({
             <div className="flex items-center gap-2">
               <LanguageToggle />
               <ThemeToggle />
-              <button
-                type="button"
+              <Link
+                href="/seller/notifications"
+                aria-label="Notifications"
                 className="p-2 rounded-btn hover:bg-kridha-primary/20 transition"
               >
                 <Bell className="w-5 h-5 text-[var(--color-text-muted)]" />
-              </button>
+              </Link>
             </div>
           </div>
 
