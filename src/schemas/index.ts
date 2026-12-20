@@ -50,6 +50,17 @@ const safeString = () =>
   z.string().transform((s) => s.replace(/<[^>]*>/g, "").trim());
 
 // Safe URL query-param boolean parser: avoids z.coerce.boolean() turning "false" into true
+// Accepts either a single category (`GRAINS`) or comma-separated multi-select (`GRAINS,OIL,SPICES`)
+const categoriesQuery = () =>
+  z.preprocess((v) => {
+    if (v === undefined || v === null || v === "") return undefined;
+    const rawList = Array.isArray(v)
+      ? v.flatMap((x) => String(x).split(","))
+      : String(v).split(",");
+    const cleaned = [...new Set(rawList.map((s) => s.trim()).filter(Boolean))];
+    return cleaned.length > 0 ? cleaned : undefined;
+  }, z.array(ProductCategoryEnum).max(10).optional());
+
 const queryBoolean = () =>
   z.preprocess((val) => {
     if (typeof val === "boolean") return val;
@@ -290,7 +301,7 @@ export const GetProductsSchema = z
     lat: z.coerce.number().min(8).max(37),
     lng: z.coerce.number().min(68).max(98),
     radius: z.coerce.number().positive().max(50).optional().default(20),
-    category: ProductCategoryEnum.optional(),
+    category: categoriesQuery(),
     minPrice: z.coerce.number().positive().optional(),
     maxPrice: z.coerce.number().positive().optional(),
     isBranded: queryBoolean(),
@@ -317,7 +328,7 @@ export const GetProductsSchema = z
 export const GetProductsWithActiveDealSchema = z.object({
   lat: z.coerce.number().min(8).max(37).optional().default(GORAKHPUR_LAT),
   lng: z.coerce.number().min(68).max(98).optional().default(GORAKHPUR_LNG),
-  category: ProductCategoryEnum.optional(),
+  category: categoriesQuery(),
   sortBy: z
     .enum(["price_asc", "price_desc", "distance"])
     .optional()

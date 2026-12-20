@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 450" role="img" aria-label="SALEM HALDI POWDER">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FEF3C7"/>
+      <stop offset="100%" stop-color="#FBBF24"/>
+    </linearGradient>
+  </defs>
+  <rect width="600" height="450" fill="url(#bg)"/>
+  <circle cx="515" cy="70" r="95" fill="#D97706" opacity="0.12"/>
+  <circle cx="75" cy="390" r="110" fill="#D97706" opacity="0.10"/>
+  <ellipse cx="300" cy="348" rx="130" ry="18" fill="#92400E" opacity="0.12"/>
+  <path d="M195 245 L300 120 L405 245 Z" fill="#F59E0B" stroke="#92400E" stroke-width="5" stroke-linejoin="round"/>
+        <path d="M180 245 C180 315 230 335 300 335 C370 335 420 315 420 245 Z" fill="#78350F" stroke="#451A03" stroke-width="5"/>
+        <ellipse cx="300" cy="245" rx="120" ry="22" fill="#FBBF24" stroke="#92400E" stroke-width="4"/>
+        <circle cx="275" cy="195" r="5" fill="#FEF3C7"/>
+        <circle cx="315" cy="180" r="6" fill="#FEF3C7"/>
+        <circle cx="330" cy="215" r="5" fill="#D97706"/>
+  <rect x="135" y="372" width="330" height="54" rx="12" fill="#FFFFFF" fill-opacity="0.92" stroke="#D97706" stroke-opacity="0.35" stroke-width="1.5"/>
+  <text x="300" y="395" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="15" font-weight="800" letter-spacing="1.2" fill="#92400E">SALEM HALDI POWDER</text>
+  <text x="300" y="416" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600" fill="#4B5563">हल्दी पाउडर · शुद्ध मसाले</text>
+</svg>

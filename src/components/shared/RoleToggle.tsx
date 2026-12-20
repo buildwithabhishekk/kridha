@@ -1,46 +1,47 @@
-'use client';
+"use client";
 
-import { useRouter, usePathname } from 'next/navigation';
-import { useAuth } from '@/hooks/useAuth';
+import { useRouter, usePathname } from "next/navigation";
+import { useAuth } from "@/hooks/useAuth";
+import { useLangStore } from "@/stores/langStore";
 
 export function RoleToggle() {
-    const { isSeller, loading } = useAuth();
-    const router = useRouter();
-    const pathname = usePathname();
+  const { isSeller, loading } = useAuth();
+  const { lang } = useLangStore();
+  const hi = lang === "hi";
+  const router = useRouter();
+  const pathname = usePathname();
 
-    if (loading) return null;
+  if (loading) return null;
 
-    const isSellerView = pathname.startsWith('/seller');
+  const isSellerView = pathname.startsWith("/seller");
 
-    const goBuyer = () => router.push('/profile/dashboard');
-    const goSeller = () => router.push('/seller/dashboard');
+  return (
+    <div className="flex items-center bg-kridha-secondary dark:bg-surface-dark rounded-pill p-1 border border-border-DEFAULT dark:border-border-dark min-h-touch">
+      <button
+        type="button"
+        onClick={() => router.push("/profile/dashboard")}
+        className={`px-3 py-1.5 rounded-pill text-label-sm transition-all duration-200 ${
+          !isSellerView
+            ? "bg-white dark:bg-kridha-primary/20 text-kridha-primary font-semibold shadow-sm"
+            : "text-muted opacity-60"
+        }`}
+      >
+        {hi ? "खरीदार" : "Buyer"}
+      </button>
 
-    return (
-        <div className="flex items-center bg-kridha-secondary dark:bg-surface-dark rounded-pill p-1 border border-border-DEFAULT dark:border-border-dark min-h-touch">
-
-            {/* Buyer */}
-            <button
-                onClick={goBuyer}
-                className={`px-3 py-1.5 rounded-pill text-label-sm transition-all duration-200 ${!isSellerView
-                        ? 'bg-white dark:bg-kridha-primary/20 text-kridha-primary font-semibold shadow-sm'
-                        : 'text-muted opacity-60'
-                    }`}
-            >
-                Buyer
-            </button>
-
-            {/* Seller */}
-            {isSeller && (
-                <button
-                    onClick={goSeller}
-                    className={`px-3 py-1.5 rounded-pill text-label-sm transition-all duration-200 ${isSellerView
-                            ? 'bg-white dark:bg-kridha-primary/20 text-kridha-primary font-semibold shadow-sm'
-                            : 'text-muted opacity-60'
-                        }`}
-                >
-                    Seller
-                </button>
-            )}
-        </div>
-    );
+      {isSeller && (
+        <button
+          type="button"
+          onClick={() => router.push("/seller/dashboard")}
+          className={`px-3 py-1.5 rounded-pill text-label-sm transition-all duration-200 ${
+            isSellerView
+              ? "bg-white dark:bg-kridha-primary/20 text-kridha-primary font-semibold shadow-sm"
+              : "text-muted opacity-60"
+          }`}
+        >
+          {hi ? "विक्रेता" : "Seller"}
+        </button>
+      )}
+    </div>
+  );
 }

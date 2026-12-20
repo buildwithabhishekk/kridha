@@ -4,7 +4,7 @@ export interface NearbyFilters {
   lat: number;
   lng: number;
   radiusM: number;
-  category?: ProductCategory;
+  categories?: ProductCategory[];
   isBranded?: boolean;
   dealActive?: boolean;
   q?: string;
@@ -34,9 +34,12 @@ export function buildWhereClause(f: NearbyFilters): Prisma.Sql {
         ${f.radiusM}
     )`;
 
-  const categoryClause = f.category
-    ? Prisma.sql`AND p."category" = ${f.category}::"ProductCategory"`
-    : Prisma.empty;
+  const categoryClause =
+    f.categories && f.categories.length > 0
+      ? Prisma.sql`AND p."category" IN (${Prisma.join(
+          f.categories.map((c) => Prisma.sql`${c}::"ProductCategory"`),
+        )})`
+      : Prisma.empty;
 
   const brandedClause =
     f.isBranded !== undefined

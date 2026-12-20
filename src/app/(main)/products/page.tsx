@@ -1,9 +1,9 @@
 "use client";
 
 /**
- * Buyer product catalog with URL-persisted filters (`useSearchParams` + `router.replace`).
- * Refreshing or sharing the page preserves search query, category, sort, radius,
- * price bounds, brand toggle, and deal toggle seamlessly.
+ * Buyer product catalog with URL-persisted multi-category filters (`?category=GRAINS,OIL`).
+ * Responsive category bar wraps cleanly on tablet/desktop (zero horizontal scrollbar)
+ * and uses clean touch scrolling on narrow mobile screens. Fully bilingual (Hindi & English).
  */
 
 import { Suspense, useState, useEffect, useMemo, useCallback } from "react";
@@ -18,6 +18,7 @@ import {
   Package2,
   WifiOff,
   RotateCcw,
+  Check,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { useLangStore } from "@/stores/langStore";
@@ -63,7 +64,7 @@ interface Page {
 interface FilterState {
   q: string;
   sortBy: "distance" | "price_asc" | "price_desc";
-  category?: string;
+  categories: string[];
   minPrice?: string;
   maxPrice?: string;
   radius: number;
@@ -80,11 +81,13 @@ const CATEGORIES = [
   { v: "PULSES", en: "Pulses", hi: "दालें" },
   { v: "DAIRY", en: "Dairy", hi: "डेयरी" },
   { v: "SPICES", en: "Spices", hi: "मसाले" },
-  { v: "VEGETABLES", en: "Vegetables", hi: "सब्जियां" },
+  { v: "VEGETABLES", en: "Veggies", hi: "सब्जियां" },
   { v: "FRUITS", en: "Fruits", hi: "फल" },
-  { v: "BEVERAGES", en: "Beverages", hi: "पेय" },
+  { v: "BEVERAGES", en: "Drinks", hi: "पेय" },
   { v: "OTHER", en: "Other", hi: "अन्य" },
 ];
+
+const VALID_CATEGORY_SET = new Set(CATEGORIES.map((c) => c.v));
 
 const SORT_OPTIONS: Array<{
   v: FilterState["sortBy"];
@@ -119,10 +122,20 @@ function parseFiltersFromParams(sp: URLSearchParams): FilterState {
       ? rawRadius
       : DEFAULT_RADIUS;
 
+  const rawCat = sp.get("category") ?? "";
+  const categories = [
+    ...new Set(
+      rawCat
+        .split(",")
+        .map((c) => c.trim().toUpperCase())
+        .filter((c) => VALID_CATEGORY_SET.has(c)),
+    ),
+  ];
+
   return {
     q: sp.get("q") ?? "",
     sortBy,
-    category: sp.get("category") || undefined,
+    categories,
     minPrice: sp.get("minPrice") || undefined,
     maxPrice: sp.get("maxPrice") || undefined,
     radius,
@@ -135,7 +148,7 @@ function buildSearchParams(f: FilterState): string {
   const sp = new URLSearchParams();
   if (f.q.trim()) sp.set("q", f.q.trim());
   if (f.sortBy !== "distance") sp.set("sortBy", f.sortBy);
-  if (f.category) sp.set("category", f.category);
+  if (f.categories.length > 0) sp.set("category", f.categories.join(","));
   if (f.minPrice) sp.set("minPrice", f.minPrice);
   if (f.maxPrice) sp.set("maxPrice", f.maxPrice);
   if (f.radius !== DEFAULT_RADIUS) sp.set("radius", String(f.radius));
@@ -161,15 +174,18 @@ function SkeletonProduct() {
 function FilterDrawer({
   filters,
   onPatch,
+  onToggleCategory,
   onReset,
   onClose,
 }: {
   filters: FilterState;
   onPatch: (patch: Partial<FilterState>) => void;
+  onToggleCategory: (cat: string) => void;
   onReset: () => void;
   onClose: () => void;
 }) {
   const { lang } = useLangStore();
+  const hi = lang === "hi";
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-stretch sm:justify-end">
@@ -180,7 +196,7 @@ function FilterDrawer({
       <div className="relative w-full sm:w-96 max-h-[85vh] sm:max-h-screen bg-[var(--color-surface)] dark:bg-surface-dark rounded-t-2xl sm:rounded-none shadow-2xl flex flex-col overflow-hidden">
         <div className="flex items-center justify-between px-5 py-4 border-b border-border-DEFAULT dark:border-border-dark">
           <h3 className="font-bold text-base text-[var(--color-text)]">
-            {lang === "hi" ? "फ़िल्टर चुनें" : "Filter Products"}
+            {hi ? "उत्पाद फ़िल्टर करें" : "Filter Products"}
           </h3>
           <div className="flex items-center gap-3">
             <button
@@ -189,12 +205,12 @@ function FilterDrawer({
               className="inline-flex items-center gap-1 text-xs font-semibold text-kridha-primary hover:underline"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              {lang === "hi" ? "रीसेट" : "Reset all"}
+              {hi ? "सभी रीसेट करें" : "Reset all"}
             </button>
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close filters"
+              aria-label={hi ? "बंद करें" : "Close filters"}
               className="p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800"
             >
               <X className="w-5 h-5" />
@@ -203,29 +219,42 @@ function FilterDrawer({
         </div>
 
         <div className="flex-1 overflow-y-auto px-5 py-5 space-y-6">
-          {/* Categories */}
+          {/* Multi-select Categories */}
           <div>
-            <p className="text-sm font-semibold text-[var(--color-text)] mb-3">
-              {lang === "hi" ? "श्रेणी (Category)" : "Category"}
-            </p>
+            <div className="flex items-center justify-between mb-2.5">
+              <p className="text-sm font-semibold text-[var(--color-text)]">
+                {hi ? "श्रेणियाँ (एक से अधिक चुनें)" : "Categories (Multi-select)"}
+              </p>
+              {filters.categories.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onPatch({ categories: [] })}
+                  className="text-xs text-kridha-primary hover:underline"
+                >
+                  {hi ? "हटाएं" : "Clear"}
+                </button>
+              )}
+            </div>
             <div className="flex flex-wrap gap-2">
               {CATEGORIES.map((c) => {
-                const selected = filters.category === c.v;
+                const selected = filters.categories.includes(c.v);
                 return (
                   <button
                     key={c.v}
                     type="button"
-                    onClick={() =>
-                      onPatch({ category: selected ? undefined : c.v })
-                    }
+                    onClick={() => onToggleCategory(c.v)}
                     className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
                       selected
                         ? "bg-kridha-primary text-white border-kridha-primary"
                         : "bg-gray-50 dark:bg-gray-800/70 text-[var(--color-text)] border-border-DEFAULT dark:border-border-dark hover:border-kridha-primary"
                     }`}
                   >
-                    <span>{CAT_EMOJI[c.v]}</span>
-                    {lang === "hi" ? c.hi : c.en}
+                    {selected ? (
+                      <Check className="w-3.5 h-3.5" />
+                    ) : (
+                      <span>{CAT_EMOJI[c.v]}</span>
+                    )}
+                    {hi ? c.hi : c.en}
                   </button>
                 );
               })}
@@ -235,12 +264,12 @@ function FilterDrawer({
           {/* Price Range */}
           <div>
             <p className="text-sm font-semibold text-[var(--color-text)] mb-3">
-              {lang === "hi" ? "कीमत सीमा (₹ / यूनिट)" : "Price Range (₹ / unit)"}
+              {hi ? "कीमत सीमा (₹ / यूनिट)" : "Price Range (₹ / unit)"}
             </p>
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="text-xs text-muted-DEFAULT dark:text-muted-dark mb-1 block">
-                  Min (₹)
+                  {hi ? "न्यूनतम (₹)" : "Min (₹)"}
                 </label>
                 <input
                   type="number"
@@ -255,7 +284,7 @@ function FilterDrawer({
               </div>
               <div>
                 <label className="text-xs text-muted-DEFAULT dark:text-muted-dark mb-1 block">
-                  Max (₹)
+                  {hi ? "अधिकतम (₹)" : "Max (₹)"}
                 </label>
                 <input
                   type="number"
@@ -275,10 +304,10 @@ function FilterDrawer({
           <div>
             <div className="flex items-center justify-between mb-2">
               <p className="text-sm font-semibold text-[var(--color-text)]">
-                {lang === "hi" ? "दूरी (Distance Radius)" : "Search Radius"}
+                {hi ? "खोज दूरी (रेडियस)" : "Search Radius"}
               </p>
               <span className="text-xs font-bold text-kridha-primary">
-                Within {filters.radius} km
+                {hi ? `${filters.radius} किमी के भीतर` : `Within ${filters.radius} km`}
               </span>
             </div>
             <input
@@ -291,9 +320,9 @@ function FilterDrawer({
               className="w-full accent-kridha-primary"
             />
             <div className="flex justify-between text-[11px] text-muted-DEFAULT dark:text-muted-dark mt-1">
-              <span>5 km</span>
-              <span>25 km</span>
-              <span>50 km</span>
+              <span>{hi ? "5 किमी" : "5 km"}</span>
+              <span>{hi ? "25 किमी" : "25 km"}</span>
+              <span>{hi ? "50 किमी" : "50 km"}</span>
             </div>
           </div>
 
@@ -303,13 +332,17 @@ function FilterDrawer({
               [
                 {
                   key: "dealActive" as const,
-                  label: lang === "hi" ? "केवल ऑफर वाले उत्पाद" : "Active Deals Only",
-                  sub: "Show products with live percentage discounts",
+                  label: hi ? "केवल ऑफर वाले उत्पाद" : "Active Deals Only",
+                  sub: hi
+                    ? "केवल लाइव छूट वाले उत्पाद दिखाएं"
+                    : "Show products with live percentage discounts",
                 },
                 {
                   key: "isBranded" as const,
-                  label: lang === "hi" ? "केवल ब्रांडेड उत्पाद" : "Branded Products Only",
-                  sub: "Filter to branded wholesale packs",
+                  label: hi ? "केवल ब्रांडेड उत्पाद" : "Branded Products Only",
+                  sub: hi
+                    ? "केवल ब्रांडेड थोक पैक दिखाएं"
+                    : "Filter to branded wholesale packs",
                 },
               ] as const
             ).map((item) => {
@@ -357,7 +390,7 @@ function FilterDrawer({
             onClick={onClose}
             className="w-full py-2.5 rounded-lg bg-kridha-primary text-white text-sm font-semibold hover:bg-kridha-primary-hover transition-colors"
           >
-            {lang === "hi" ? "परिणाम देखें" : "Show Results"}
+            {hi ? "परिणाम देखें" : "Show Results"}
           </button>
         </div>
       </div>
@@ -367,6 +400,7 @@ function FilterDrawer({
 
 function ProductsCatalogContent() {
   const { lang } = useLangStore();
+  const hi = lang === "hi";
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -378,13 +412,11 @@ function ProductsCatalogContent() {
     retry,
   } = useGeolocation();
 
-  // Derive authoritative filter state directly from URL searchParams so page refresh preserves all filters
   const filters = useMemo(
     () => parseFiltersFromParams(searchParams),
     [searchParams],
   );
 
-  // Local text state for responsive typing; syncs debounced query into URL
   const [searchInput, setSearchInput] = useState(filters.q);
   const [filterOpen, setFilterOpen] = useState(false);
 
@@ -395,6 +427,17 @@ function ProductsCatalogContent() {
       router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
     },
     [filters, pathname, router],
+  );
+
+  const toggleCategory = useCallback(
+    (cat: string) => {
+      const exists = filters.categories.includes(cat);
+      const nextCategories = exists
+        ? filters.categories.filter((c) => c !== cat)
+        : [...filters.categories, cat];
+      patchFilters({ categories: nextCategories });
+    },
+    [filters.categories, patchFilters],
   );
 
   useEffect(() => {
@@ -412,6 +455,7 @@ function ProductsCatalogContent() {
 
   const effectiveLat = (lat ?? GORAKHPUR_FALLBACK.lat).toFixed(3);
   const effectiveLng = (lng ?? GORAKHPUR_FALLBACK.lng).toFixed(3);
+  const categoryKey = [...filters.categories].sort().join(",");
 
   const {
     data,
@@ -426,7 +470,7 @@ function ProductsCatalogContent() {
       "products-feed",
       filters.q,
       filters.sortBy,
-      filters.category,
+      categoryKey,
       filters.minPrice,
       filters.maxPrice,
       filters.radius,
@@ -445,7 +489,7 @@ function ProductsCatalogContent() {
         radius: String(filters.radius),
       });
       if (filters.q) p.set("q", filters.q);
-      if (filters.category) p.set("category", filters.category);
+      if (categoryKey) p.set("category", categoryKey);
       if (filters.minPrice) p.set("minPrice", String(Number(filters.minPrice)));
       if (filters.maxPrice) p.set("maxPrice", String(Number(filters.maxPrice)));
       if (filters.isBranded) p.set("isBranded", "true");
@@ -464,35 +508,43 @@ function ProductsCatalogContent() {
   const products = data?.pages.flatMap((p) => p.products) ?? [];
   const totalCount = data?.pages[0]?.meta.total ?? 0;
 
-  const activeChips: Array<{ label: string; onRemove: () => void }> = [];
-  if (filters.category) {
-    const cat = CATEGORIES.find((c) => c.v === filters.category);
+  const activeChips: Array<{ id: string; label: string; onRemove: () => void }> =
+    [];
+  for (const catCode of filters.categories) {
+    const cat = CATEGORIES.find((c) => c.v === catCode);
     activeChips.push({
-      label: cat ? (lang === "hi" ? cat.hi : cat.en) : filters.category,
-      onRemove: () => patchFilters({ category: undefined }),
+      id: `cat-${catCode}`,
+      label: cat ? (hi ? cat.hi : cat.en) : catCode,
+      onRemove: () => toggleCategory(catCode),
     });
   }
   if (filters.minPrice || filters.maxPrice) {
     activeChips.push({
+      id: "price",
       label: `₹${filters.minPrice ?? "0"} – ₹${filters.maxPrice ?? "∞"}`,
       onRemove: () => patchFilters({ minPrice: undefined, maxPrice: undefined }),
     });
   }
   if (filters.radius !== DEFAULT_RADIUS) {
     activeChips.push({
-      label: `Within ${filters.radius} km`,
+      id: "radius",
+      label: hi
+        ? `${filters.radius} किमी के भीतर`
+        : `Within ${filters.radius} km`,
       onRemove: () => patchFilters({ radius: DEFAULT_RADIUS }),
     });
   }
   if (filters.dealActive) {
     activeChips.push({
-      label: "Deals Only",
+      id: "deal",
+      label: hi ? "केवल ऑफर" : "Deals Only",
       onRemove: () => patchFilters({ dealActive: false }),
     });
   }
   if (filters.isBranded) {
     activeChips.push({
-      label: "Branded Only",
+      id: "branded",
+      label: hi ? "केवल ब्रांडेड" : "Branded Only",
       onRemove: () => patchFilters({ isBranded: false }),
     });
   }
@@ -501,7 +553,7 @@ function ProductsCatalogContent() {
     <div className="min-h-screen bg-background-DEFAULT dark:bg-background-dark">
       {/* ── SEARCH & FILTER HEADER ──────────────────────────────────────────── */}
       <div className="sticky top-16 z-30 bg-[var(--color-surface)]/95 dark:bg-surface-dark/95 backdrop-blur-md border-b border-border-DEFAULT dark:border-border-dark">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3.5 space-y-3">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 space-y-2.5">
           <div className="flex flex-col sm:flex-row gap-2.5">
             {/* Search input */}
             <div className="relative flex-1">
@@ -511,7 +563,7 @@ function ProductsCatalogContent() {
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
                 placeholder={
-                  lang === "hi"
+                  hi
                     ? "चावल, सरसों तेल, आटा, दाल खोजें..."
                     : "Search basmati rice, mustard oil, atta, dal..."
                 }
@@ -520,7 +572,7 @@ function ProductsCatalogContent() {
               {searchInput && (
                 <button
                   type="button"
-                  aria-label="Clear search"
+                  aria-label={hi ? "खोज साफ़ करें" : "Clear search"}
                   onClick={() => {
                     setSearchInput("");
                     patchFilters({ q: "" });
@@ -535,18 +587,18 @@ function ProductsCatalogContent() {
             {/* Sort dropdown + Filters button */}
             <div className="flex items-center gap-2">
               <select
-                aria-label="Sort products"
+                aria-label={hi ? "क्रमबद्ध करें" : "Sort products"}
                 value={filters.sortBy}
                 onChange={(e) =>
                   patchFilters({
                     sortBy: e.target.value as FilterState["sortBy"],
                   })
                 }
-                className="px-3 py-2.5 rounded-lg border border-border-DEFAULT dark:border-border-dark bg-[var(--color-surface)] dark:bg-surface-dark text-sm text-[var(--color-text)] font-medium outline-none focus:border-kridha-primary"
+                className="flex-1 sm:flex-none px-3 py-2.5 rounded-lg border border-border-DEFAULT dark:border-border-dark bg-[var(--color-surface)] dark:bg-surface-dark text-sm text-[var(--color-text)] font-medium outline-none focus:border-kridha-primary"
               >
                 {SORT_OPTIONS.map((opt) => (
                   <option key={opt.v} value={opt.v}>
-                    {lang === "hi" ? opt.hi : opt.en}
+                    {hi ? opt.hi : opt.en}
                   </option>
                 ))}
               </select>
@@ -554,16 +606,16 @@ function ProductsCatalogContent() {
               <button
                 type="button"
                 onClick={() => setFilterOpen(true)}
-                className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold border transition-colors flex-shrink-0 ${
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg text-sm font-semibold border transition-colors flex-shrink-0 ${
                   activeChips.length > 0
                     ? "bg-kridha-primary text-white border-kridha-primary"
                     : "bg-[var(--color-surface)] dark:bg-surface-dark text-[var(--color-text)] border-border-DEFAULT dark:border-border-dark hover:border-kridha-primary"
                 }`}
               >
                 <SlidersHorizontal className="w-4 h-4" />
-                <span>Filters</span>
+                <span>{hi ? "फ़िल्टर" : "Filters"}</span>
                 {activeChips.length > 0 && (
-                  <span className="bg-white/25 text-white text-xs font-bold px-1.5 py-0.2 rounded-full">
+                  <span className="bg-white/25 text-white text-xs font-bold px-1.5 rounded-full">
                     {activeChips.length}
                   </span>
                 )}
@@ -571,36 +623,38 @@ function ProductsCatalogContent() {
             </div>
           </div>
 
-          {/* Category Quick Bar */}
-          <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
+          {/* Compact Responsive Multi-Select Category Bar (wraps on sm+, clean swipe without scrollbar on mobile) */}
+          <div className="flex items-center gap-1.5 overflow-x-auto sm:flex-wrap sm:overflow-visible no-scrollbar">
             <button
               type="button"
-              onClick={() => patchFilters({ category: undefined })}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors flex-shrink-0 ${
-                !filters.category
+              onClick={() => patchFilters({ categories: [] })}
+              className={`px-2.5 py-1 rounded-md text-xs font-semibold border transition-colors flex-shrink-0 ${
+                filters.categories.length === 0
                   ? "bg-kridha-primary text-white border-kridha-primary"
                   : "bg-gray-50 dark:bg-gray-800/70 text-[var(--color-text)] border-border-DEFAULT dark:border-border-dark hover:border-kridha-primary"
               }`}
             >
-              {lang === "hi" ? "सभी (All)" : "All Categories"}
+              {hi ? "सभी" : "All"}
             </button>
             {CATEGORIES.map((c) => {
-              const active = filters.category === c.v;
+              const active = filters.categories.includes(c.v);
               return (
                 <button
                   key={c.v}
                   type="button"
-                  onClick={() =>
-                    patchFilters({ category: active ? undefined : c.v })
-                  }
-                  className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors flex-shrink-0 ${
+                  onClick={() => toggleCategory(c.v)}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium border transition-colors flex-shrink-0 ${
                     active
                       ? "bg-kridha-primary text-white border-kridha-primary"
                       : "bg-gray-50 dark:bg-gray-800/70 text-[var(--color-text)] border-border-DEFAULT dark:border-border-dark hover:border-kridha-primary"
                   }`}
                 >
-                  <span>{CAT_EMOJI[c.v]}</span>
-                  <span>{lang === "hi" ? c.hi : c.en}</span>
+                  {active ? (
+                    <Check className="w-3 h-3" />
+                  ) : (
+                    <span className="text-[11px]">{CAT_EMOJI[c.v]}</span>
+                  )}
+                  <span>{hi ? c.hi : c.en}</span>
                 </button>
               );
             })}
@@ -613,6 +667,7 @@ function ProductsCatalogContent() {
         <FilterDrawer
           filters={filters}
           onPatch={patchFilters}
+          onToggleCategory={toggleCategory}
           onReset={() => {
             resetAll();
             setFilterOpen(false);
@@ -623,13 +678,13 @@ function ProductsCatalogContent() {
 
       {/* ── MAIN CATALOG ─────────────────────────────────────────────────────── */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-5">
-        {/* Status bar + Active filter chips */}
+        {/* Status bar */}
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
           <div className="flex items-center gap-2 text-xs">
             {geoLoading ? (
               <span className="inline-flex items-center gap-1.5 text-muted-DEFAULT dark:text-muted-dark">
                 <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
-                Detecting location...
+                {hi ? "लोकेशन खोजी जा रही है..." : "Detecting location..."}
               </span>
             ) : geoError ? (
               <button
@@ -638,21 +693,26 @@ function ProductsCatalogContent() {
                 className="inline-flex items-center gap-1.5 text-amber-700 dark:text-amber-400 hover:underline font-medium"
               >
                 <MapPin className="w-3.5 h-3.5" />
-                Showing Gorakhpur area ({filters.radius} km) — Retry GPS
+                {hi
+                  ? `गोरखपुर क्षेत्र (${filters.radius} किमी) — GPS पुनः प्रयास करें`
+                  : `Showing Gorakhpur area (${filters.radius} km) — Retry GPS`}
               </button>
             ) : (
               <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400 font-medium">
                 <MapPin className="w-3.5 h-3.5" />
-                Showing suppliers within {filters.radius} km
+                {hi
+                  ? `${filters.radius} किमी के भीतर उपलब्ध सप्लायर`
+                  : `Showing suppliers within ${filters.radius} km`}
               </span>
             )}
           </div>
 
           {!isLoading && (
             <p className="text-xs font-medium text-muted-DEFAULT dark:text-muted-dark">
-              {totalCount.toLocaleString("en-IN")}{" "}
-              {totalCount === 1 ? "product" : "products"} found
-              {filters.q ? ` for "${filters.q}"` : ""}
+              {hi
+                ? `${totalCount.toLocaleString("en-IN")} उत्पाद मिले`
+                : `${totalCount.toLocaleString("en-IN")} ${totalCount === 1 ? "product" : "products"} found`}
+              {filters.q ? ` · "${filters.q}"` : ""}
             </p>
           )}
         </div>
@@ -662,14 +722,14 @@ function ProductsCatalogContent() {
           <div className="flex flex-wrap items-center gap-2 mb-5">
             {activeChips.map((chip) => (
               <span
-                key={chip.label}
+                key={chip.id}
                 className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-kridha-secondary dark:bg-kridha-primary/15 text-kridha-primary text-xs font-semibold border border-kridha-primary/25"
               >
                 {chip.label}
                 <button
                   type="button"
                   onClick={chip.onRemove}
-                  aria-label={`Remove ${chip.label} filter`}
+                  aria-label={`Remove ${chip.label}`}
                   className="hover:opacity-75"
                 >
                   <X className="w-3.5 h-3.5" />
@@ -681,7 +741,7 @@ function ProductsCatalogContent() {
               onClick={resetAll}
               className="text-xs font-semibold text-muted-DEFAULT hover:text-kridha-primary underline underline-offset-2 ml-1"
             >
-              Clear all
+              {hi ? "सभी हटाएं" : "Clear all"}
             </button>
           </div>
         )}
@@ -691,14 +751,16 @@ function ProductsCatalogContent() {
           <div className="flex flex-col items-center py-20 gap-3 text-center">
             <WifiOff className="w-10 h-10 text-muted-DEFAULT dark:text-muted-dark" />
             <p className="text-sm font-semibold text-[var(--color-text)]">
-              Could not load products. Please check your connection.
+              {hi
+                ? "उत्पाद लोड नहीं हो सके। कृपया कनेक्शन जाँचें।"
+                : "Could not load products. Please check your connection."}
             </p>
             <button
               type="button"
               onClick={() => void refetch()}
               className="px-4 py-2 rounded-lg bg-kridha-primary text-white text-sm font-semibold hover:bg-kridha-primary-hover"
             >
-              Retry
+              {hi ? "पुनः प्रयास करें" : "Retry"}
             </button>
           </div>
         )}
@@ -719,10 +781,12 @@ function ProductsCatalogContent() {
           <div className="flex flex-col items-center py-20 gap-3 text-center">
             <Package2 className="w-12 h-12 text-muted-DEFAULT dark:text-muted-dark" />
             <p className="text-base font-bold text-[var(--color-text)]">
-              {lang === "hi" ? "कोई उत्पाद नहीं मिला" : "No matching products"}
+              {hi ? "कोई उत्पाद नहीं मिला" : "No matching products"}
             </p>
             <p className="text-sm text-muted-DEFAULT dark:text-muted-dark max-w-sm">
-              Try widening your distance radius or clearing active filters.
+              {hi
+                ? "दूरी सीमा बढ़ाएं या चुने गए फ़िल्टर हटाकर दोबारा खोजें।"
+                : "Try widening your distance radius or clearing active filters."}
             </p>
             {(activeChips.length > 0 || filters.q) && (
               <button
@@ -730,7 +794,7 @@ function ProductsCatalogContent() {
                 onClick={resetAll}
                 className="mt-1 px-5 py-2.5 rounded-lg bg-kridha-primary text-white text-sm font-semibold hover:bg-kridha-primary-hover transition-colors"
               >
-                Reset all filters
+                {hi ? "सभी फ़िल्टर रीसेट करें" : "Reset all filters"}
               </button>
             )}
           </div>
@@ -745,14 +809,16 @@ function ProductsCatalogContent() {
               className="inline-flex items-center gap-2 px-6 py-2.5 rounded-lg border-2 border-kridha-primary text-kridha-primary text-sm font-semibold hover:bg-kridha-secondary dark:hover:bg-kridha-primary/10 transition-colors"
             >
               <ChevronDown className="w-4 h-4" />
-              {lang === "hi" ? "और उत्पाद देखें" : "Load More Products"}
+              {hi ? "और उत्पाद देखें" : "Load More Products"}
             </button>
           </div>
         )}
 
         {!hasNextPage && products.length > 0 && !isLoading && (
           <p className="text-center text-xs text-muted-DEFAULT dark:text-muted-dark mt-8 py-4">
-            Showing all {products.length} products
+            {hi
+              ? `सभी ${products.length} उत्पाद दिखाए जा रहे हैं`
+              : `Showing all ${products.length} products`}
           </p>
         )}
       </div>

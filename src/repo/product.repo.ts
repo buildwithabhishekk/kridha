@@ -160,7 +160,7 @@ export const productRepo = {
       input.radius ?? 25,
       safePage,
       {
-        category: input.category,
+        category: input.category ? [...input.category].sort().join(",") : undefined,
         isBranded: input.isBranded,
         dealActive: input.dealActive,
         q: input.q,
@@ -181,7 +181,7 @@ export const productRepo = {
         lat: input.lat,
         lng: input.lng,
         radiusM,
-        category: input.category,
+        categories: input.category,
         isBranded: input.isBranded,
         dealActive: input.dealActive,
         q: input.q,

@@ -451,6 +451,7 @@ async function main() {
         select: { id: true },
       });
 
+      const seedImagePath = `/images/products/${tmpl.slug}.svg`;
       if (!existingProd) {
         // Raw INSERT omits GENERATED ALWAYS `location` geography column
         await prisma.$executeRaw`
@@ -473,7 +474,7 @@ async function main() {
             ${tmpl.minOrderQuantity},
             ${tmpl.maxOrderQuantity},
             ${tmpl.available},
-            ARRAY[]::TEXT[],
+            ARRAY[${seedImagePath}]::TEXT[],
             ${s.lat},
             ${s.lng},
             ${s.city},
@@ -481,6 +482,12 @@ async function main() {
             NOW()
           )
           ON CONFLICT ("id") DO NOTHING
+        `;
+      } else {
+        await prisma.$executeRaw`
+          UPDATE "Product"
+          SET "imageUrls" = ARRAY[${seedImagePath}]::TEXT[], "updatedAt" = NOW()
+          WHERE "id" = ${prodId} AND COALESCE(cardinality("imageUrls"), 0) = 0
         `;
       }
       productCount++;

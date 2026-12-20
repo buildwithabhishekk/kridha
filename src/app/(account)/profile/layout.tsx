@@ -20,25 +20,26 @@ import { X } from "lucide-react";
 import { RoleToggle } from "@/components/shared/RoleToggle";
 import { LogoutButton } from "@/components/shared/LogoutButton";
 import Script from "next/script";
+import { useLangStore } from "@/stores/langStore";
 
 const buyerNav = [
-  { href: "/profile/dashboard", label: "Dashboard", icon: User },
-  { href: "/products", label: "Search Products", icon: Search },
-  { href: "/profile/favorites", label: "Favorites", icon: Heart },
-  { href: "/profile/cart", label: "Cart", icon: ShoppingCart },
-  { href: "/profile/orders", label: "My Orders", icon: Box },
+  { href: "/profile/dashboard", labelEn: "Dashboard", labelHi: "डैशबोर्ड", icon: User },
+  { href: "/products", labelEn: "Search Products", labelHi: "उत्पाद खोजें", icon: Search },
+  { href: "/profile/favorites", labelEn: "Favorites", labelHi: "पसंदीदा", icon: Heart },
+  { href: "/profile/cart", labelEn: "Cart", labelHi: "कार्ट", icon: ShoppingCart },
+  { href: "/profile/orders", labelEn: "My Orders", labelHi: "मेरे ऑर्डर", icon: Box },
 ];
 
 const accountNav = [
-  { href: "/profile/notifications", label: "Notifications", icon: Bell },
+  { href: "/profile/notifications", labelEn: "Notifications", labelHi: "सूचनाएं", icon: Bell },
 ];
 
 const bottomTabs = [
-  { href: "/profile/dashboard", label: "Dashboard", icon: User },
-  { href: "/profile/cart", label: "Cart", icon: ShoppingCart },
-  { href: "/products", label: "Browse", icon: Search },
-  { href: "/profile/orders", label: "My Orders", icon: Box },
-  { href: "#", label: "More", icon: ListCollapse },
+  { href: "/profile/dashboard", labelEn: "Dashboard", labelHi: "डैशबोर्ड", icon: User },
+  { href: "/profile/cart", labelEn: "Cart", labelHi: "कार्ट", icon: ShoppingCart },
+  { href: "/products", labelEn: "Browse", labelHi: "खोजें", icon: Search },
+  { href: "/profile/orders", labelEn: "Orders", labelHi: "ऑर्डर", icon: Box },
+  { href: "#", labelEn: "More", labelHi: "अधिक", icon: ListCollapse },
 ];
 
 export default function AccountLayout({
@@ -47,6 +48,8 @@ export default function AccountLayout({
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
+  const { lang } = useLangStore();
+  const hi = lang === "hi";
 
   const renderNav = (items: typeof buyerNav) =>
     items.map((item) => {
@@ -63,7 +66,7 @@ export default function AccountLayout({
           }`}
         >
           <Icon className="w-4 h-4" />
-          {item.label}
+          {hi ? item.labelHi : item.labelEn}
         </Link>
       );
     });
@@ -96,7 +99,7 @@ export default function AccountLayout({
           <div className="mt-8 px-2 space-y-1">
             {renderNav(buyerNav)}
             <div className="text-label-sm font-semibold text-[var(--color-text-muted)] px-4 mb-2">
-              Account
+              {hi ? "खाता" : "Account"}
             </div>
             {renderNav(accountNav)}
             <div className="mt-2">
@@ -140,13 +143,13 @@ export default function AccountLayout({
             const Icon = tab.icon;
 
             // 🔥 MORE BUTTON
-            if (tab.label === "More") {
+            if (tab.labelEn === "More") {
               return (
                 <Dialog.Root key="more">
                   <Dialog.Trigger asChild>
                     <button className="flex flex-col items-center gap-1">
                       <Icon className="w-5 h-5 text-[var(--color-text-muted)]" />
-                      <span className="text-label-sm">More</span>
+                      <span className="text-label-sm">{hi ? tab.labelHi : tab.labelEn}</span>
                     </button>
                   </Dialog.Trigger>
 
@@ -158,7 +161,7 @@ export default function AccountLayout({
                       {/* HEADER */}
                       <div className="flex items-center justify-between mb-4">
                         <Dialog.Title className="text-base font-semibold">
-                          Menu
+                          {hi ? "मेनू" : "Menu"}
                         </Dialog.Title>
 
                         <Dialog.Close asChild>
@@ -175,7 +178,7 @@ export default function AccountLayout({
                       {/* ACCOUNT NAV */}
                       <div>
                         <p className="text-xs text-[var(--color-text-muted)] mb-2 px-1">
-                          Account
+                          {hi ? "खाता" : "Account"}
                         </p>
                         <div className="space-y-1">{renderNav(accountNav)}</div>
                         <div className="mt-2">
@@ -201,7 +204,7 @@ export default function AccountLayout({
                 <span
                   className={`text-label-sm ${active ? "text-kridha-primary" : "text-[var(--color-text-muted)]"}`}
                 >
-                  {tab.label}
+                  {hi ? tab.labelHi : tab.labelEn}
                 </span>
               </Link>
             );

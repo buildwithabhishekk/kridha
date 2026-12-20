@@ -695,7 +695,7 @@ export default function BuyerProfilePage() {
               className="flex items-center gap-1.5 px-4 py-2 rounded-xl border border-kridha-primary text-kridha-primary text-label-sm font-semibold hover:bg-kridha-secondary dark:hover:bg-kridha-primary/10 transition-all"
             >
               <Pencil className="w-3.5 h-3.5" />
-              Edit Profile
+              {lang === "hi" ? "प्रोफ़ाइल संपादित करें" : "Edit Profile"}
             </button>
             <Link
               href="/profile/notifications"
@@ -718,19 +718,19 @@ export default function BuyerProfilePage() {
       <div className="grid grid-cols-3 gap-3">
         <StatCard
           icon={<Package className="w-4 h-4" />}
-          label={lang === "hi" ? "Orders" : "Orders"}
+          label={lang === "hi" ? "कुल ऑर्डर" : "Orders"}
           value={ordersData?.meta?.total ?? 0}
           href="/profile/orders"
         />
         <StatCard
           icon={<Heart className="w-4 h-4" />}
-          label={lang === "hi" ? "Favourites" : "Favourites"}
+          label={lang === "hi" ? "पसंदीदा" : "Favourites"}
           value={favData?.meta?.total ?? 0}
           href="/profile/favorites?type=FAVOURITE"
         />
         <StatCard
           icon={<BookmarkIcon className="w-4 h-4" />}
-          label={lang === "hi" ? "Saved Later" : "Saved Later"}
+          label={lang === "hi" ? "बाद के लिए सहेजे" : "Saved Later"}
           value={laterData?.meta?.total ?? 0}
           href="/profile/favorites?type=SAVED_FOR_LATER"
         />
@@ -740,7 +740,7 @@ export default function BuyerProfilePage() {
       <div className="bg-[var(--color-surface)] dark:bg-surface-dark border border-border-DEFAULT dark:border-border-dark rounded-2xl px-5 py-4">
         <div className="flex items-center justify-between mb-2">
           <p className="text-label-sm font-semibold text-[var(--color-text)]">
-            {lang === "hi" ? "Reliability Score" : "Reliability Score"}
+            {lang === "hi" ? "विश्वसनीयता स्कोर" : "Reliability Score"}
           </p>
           <p className="text-label-sm font-bold text-kridha-primary">
             {user.reliabilityScore}%
@@ -772,7 +772,7 @@ export default function BuyerProfilePage() {
       {/* Profile Details */}
       <Section
         icon={<MapPin className="w-4 h-4" />}
-        title={lang === "hi" ? "Profile Details" : "Profile Details"}
+        title={lang === "hi" ? "प्रोफ़ाइल विवरण" : "Profile Details"}
         action={editBtn}
       >
         <KV label={lang === "hi" ? "नाम" : "Name"} value={user.name} />
@@ -803,23 +803,23 @@ export default function BuyerProfilePage() {
       {/* Account Metrics */}
       <Section
         icon={<Star className="w-4 h-4" />}
-        title={lang === "hi" ? "Account Metrics" : "Account Metrics"}
+        title={lang === "hi" ? "खाता विवरण" : "Account Metrics"}
       >
         <KV
-          label={lang === "hi" ? "Reliability" : "Reliability"}
+          label={lang === "hi" ? "विश्वसनीयता" : "Reliability"}
           value={`${user.reliabilityScore}%`}
         />
         <KV
-          label={lang === "hi" ? "No-show count" : "No-show count"}
+          label={lang === "hi" ? "नो-शो संख्या" : "No-show count"}
           value={user.noShowCount}
         />
         <KV
-          label={lang === "hi" ? "Credit balance" : "Credit balance"}
+          label={lang === "hi" ? "क्रेडिट बैलेंस" : "Credit balance"}
           value={`₹${user.creditBalance}`}
         />
         <div className="flex items-start justify-between py-2.5 gap-4">
           <span className="text-label-sm text-muted-DEFAULT dark:text-muted-dark min-w-[120px]">
-            {lang === "hi" ? "Account status" : "Account status"}
+            {lang === "hi" ? "खाता स्थिति" : "Account status"}
           </span>
           {user.isFlagged ? (
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-red-100 dark:bg-red-950/40 text-error border border-red-200 dark:border-red-800">
@@ -848,38 +848,38 @@ export default function BuyerProfilePage() {
       {/* Quick Links */}
       <Section
         icon={<Package className="w-4 h-4" />}
-        title={lang === "hi" ? "Quick Links" : "Quick Links"}
+        title={lang === "hi" ? "त्वरित लिंक" : "Quick Links"}
       >
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
           {[
             {
               href: "/profile/orders",
-              label: lang === "hi" ? "मेरे Orders" : "My Orders",
+              label: lang === "hi" ? "मेरे ऑर्डर" : "My Orders",
               icon: <Package className="w-4 h-4" />,
             },
             {
               href: "/products",
-              label: lang === "hi" ? "Browse" : "Browse Products",
+              label: lang === "hi" ? "उत्पाद खोजें" : "Browse Products",
               icon: <ShoppingCart className="w-4 h-4" />,
             },
             {
               href: "/profile/favorites?type=FAVOURITE",
-              label: lang === "hi" ? "Favourites" : "Favourites",
+              label: lang === "hi" ? "पसंदीदा" : "Favourites",
               icon: <Heart className="w-4 h-4" />,
             },
             {
               href: "/profile/favorites?type=SAVED_FOR_LATER",
-              label: lang === "hi" ? "Saved" : "Saved for later",
+              label: lang === "hi" ? "बाद के लिए" : "Saved for later",
               icon: <BookmarkIcon className="w-4 h-4" />,
             },
             {
               href: "/profile/notifications",
-              label: lang === "hi" ? "Notifications" : "Notifications",
+              label: lang === "hi" ? "सूचनाएं" : "Notifications",
               icon: <Bell className="w-4 h-4" />,
             },
             {
               href: "/support",
-              label: lang === "hi" ? "Support" : "Help & Support",
+              label: lang === "hi" ? "सहायता केंद्र" : "Help & Support",
               icon: <AlertCircle className="w-4 h-4" />,
             },
           ].map((item) => (

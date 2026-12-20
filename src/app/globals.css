@@ -118,3 +118,12 @@ body {
 .animate-slide-up {
   animation: slideUp 0.25s ease-out;
 }
+
+/* Hide scrollbars cleanly on touch-scrollable strips */
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}

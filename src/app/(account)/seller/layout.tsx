@@ -20,29 +20,31 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { RoleToggle } from "@/components/shared/RoleToggle";
 import { LogoutButton } from "@/components/shared/LogoutButton";
+import { useLangStore } from "@/stores/langStore";
 
 const sellerNav = [
-  { href: "/seller/dashboard", label: "Dashboard", icon: User },
-  { href: "/seller/products", label: "My Products", icon: ShoppingCart },
-  { href: "/seller/orders", label: "My Orders", icon: Box },
-  { href: "/seller/deals", label: "Deals", icon: BadgePercent },
+  { href: "/seller/dashboard", labelEn: "Dashboard", labelHi: "डैशबोर्ड", icon: User },
+  { href: "/seller/products", labelEn: "My Products", labelHi: "मेरे उत्पाद", icon: ShoppingCart },
+  { href: "/seller/orders", labelEn: "My Orders", labelHi: "मेरे ऑर्डर", icon: Box },
+  { href: "/seller/deals", labelEn: "Deals", labelHi: "ऑफर / डील", icon: BadgePercent },
   {
     href: "/seller/pickupWindows",
-    label: "Pickup Windows",
+    labelEn: "Pickup Windows",
+    labelHi: "पिकअप समय",
     icon: ClipboardClock,
   },
 ];
 
 const accountNav = [
-  { href: "/seller/notifications", label: "Notifications", icon: Bell },
+  { href: "/seller/notifications", labelEn: "Notifications", labelHi: "सूचनाएं", icon: Bell },
 ];
 
 const bottomTabs = [
-  { href: "/seller/dashboard", label: "Home", icon: User },
-  { href: "/seller/products", label: "Products", icon: ShoppingCart },
-  { href: "/seller/orders", label: "Orders", icon: Box },
-  { href: "/seller/deals", label: "Deals", icon: BadgePercent },
-  { href: "#", label: "More", icon: ListCollapse },
+  { href: "/seller/dashboard", labelEn: "Home", labelHi: "होम", icon: User },
+  { href: "/seller/products", labelEn: "Products", labelHi: "उत्पाद", icon: ShoppingCart },
+  { href: "/seller/orders", labelEn: "Orders", labelHi: "ऑर्डर", icon: Box },
+  { href: "/seller/deals", labelEn: "Deals", labelHi: "ऑफर", icon: BadgePercent },
+  { href: "#", labelEn: "More", labelHi: "अधिक", icon: ListCollapse },
 ];
 
 export default function AccountLayout({
@@ -52,6 +54,8 @@ export default function AccountLayout({
 }) {
   const pathname = usePathname();
   const { isSeller } = useAuth();
+  const { lang } = useLangStore();
+  const hi = lang === "hi";
 
   const renderNav = (items: typeof sellerNav) =>
     items.map((item) => {
@@ -68,7 +72,7 @@ export default function AccountLayout({
           }`}
         >
           <Icon className="w-4 h-4" />
-          {item.label}
+          {hi ? item.labelHi : item.labelEn}
         </Link>
       );
     });
@@ -101,7 +105,7 @@ export default function AccountLayout({
           <div className="mt-8 px-2 space-y-1">
             {renderNav(sellerNav)}
             <div className="text-label-sm font-semibold text-[var(--color-text-muted)] px-4 mb-2">
-              Account
+              {hi ? "खाता" : "Account"}
             </div>
             {renderNav(accountNav)}
             <div className="mt-2">
@@ -145,13 +149,13 @@ export default function AccountLayout({
             const Icon = tab.icon;
 
             // 🔥 MORE BUTTON
-            if (tab.label === "More") {
+            if (tab.labelEn === "More") {
               return (
                 <Dialog.Root key="more">
                   <Dialog.Trigger asChild>
                     <button className="flex flex-col items-center gap-1">
                       <Icon className="w-5 h-5 text-[var(--color-text-muted)]" />
-                      <span className="text-label-sm">More</span>
+                      <span className="text-label-sm">{hi ? tab.labelHi : tab.labelEn}</span>
                     </button>
                   </Dialog.Trigger>
 
@@ -163,7 +167,7 @@ export default function AccountLayout({
                       {/* HEADER */}
                       <div className="flex items-center justify-between mb-4">
                         <Dialog.Title className="text-base font-semibold">
-                          Menu
+                          {hi ? "मेनू" : "Menu"}
                         </Dialog.Title>
 
                         <Dialog.Close asChild>
@@ -185,7 +189,7 @@ export default function AccountLayout({
                       {/* ACCOUNT NAV */}
                       <div>
                         <p className="text-xs text-[var(--color-text-muted)] mb-2 px-1">
-                          Account
+                          {hi ? "खाता" : "Account"}
                         </p>
                         <div className="space-y-1">{renderNav(accountNav)}</div>
                         <div className="mt-2">
@@ -211,7 +215,7 @@ export default function AccountLayout({
                 <span
                   className={`text-label-sm ${active ? "text-kridha-primary" : "text-[var(--color-text-muted)]"}`}
                 >
-                  {tab.label}
+                  {hi ? tab.labelHi : tab.labelEn}
                 </span>
               </Link>
             );

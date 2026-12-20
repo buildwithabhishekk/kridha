@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 450" role="img" aria-label="1121 BASMATI RICE">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FEF3C7"/>
+      <stop offset="100%" stop-color="#FDE68A"/>
+    </linearGradient>
+  </defs>
+  <rect width="600" height="450" fill="url(#bg)"/>
+  <circle cx="515" cy="70" r="95" fill="#D97706" opacity="0.12"/>
+  <circle cx="75" cy="390" r="110" fill="#D97706" opacity="0.10"/>
+  <ellipse cx="300" cy="348" rx="130" ry="18" fill="#92400E" opacity="0.12"/>
+  <path d="M225 110 C225 85 375 85 375 110 L395 310 C395 340 205 340 205 310 Z" fill="#F5E6C8" stroke="#92400E" stroke-width="5"/>
+        <path d="M240 112 L360 112 L352 78 L248 78 Z" fill="#E7CFA3" stroke="#92400E" stroke-width="4"/>
+        <rect x="235" y="165" width="130" height="82" rx="12" fill="#FFFFFF" stroke="#D97706" stroke-width="3"/>
+        <ellipse cx="280" cy="202" rx="14" ry="5" transform="rotate(-25 280 202)" fill="#D97706"/>
+        <ellipse cx="300" cy="195" rx="14" ry="5" transform="rotate(15 300 195)" fill="#B45309"/>
+        <ellipse cx="320" cy="205" rx="14" ry="5" transform="rotate(-15 320 205)" fill="#D97706"/>
+        <ellipse cx="300" cy="216" rx="15" ry="5" fill="#F59E0B"/>
+        <path d="M220 120 Q300 140 380 120" fill="none" stroke="#B45309" stroke-width="4" stroke-dasharray="8 6"/>
+  <rect x="135" y="372" width="330" height="54" rx="12" fill="#FFFFFF" fill-opacity="0.92" stroke="#D97706" stroke-opacity="0.35" stroke-width="1.5"/>
+  <text x="300" y="395" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="15" font-weight="800" letter-spacing="1.2" fill="#92400E">1121 BASMATI RICE</text>
+  <text x="300" y="416" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600" fill="#4B5563">बासमती चावल · थोक बोरी</text>
+</svg>
