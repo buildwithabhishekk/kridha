@@ -23,23 +23,23 @@ export function WhyKridha() {
     },
     {
       icon: "🛡️",
-      title: hi ? "सुरक्षित दो-चरण भुगतान" : "Two-Phase Payment Safety",
+      title: hi ? "सुरक्षित दो-चरण पेमेंट" : "Two-Phase Payment Safety",
       desc: hi
-        ? "पहले छोटा एडवांस, माल जाँचने के बाद ही बाकी भुगतान"
+        ? "पहले छोटा एडवांस, माल जाँचने के बाद ही बाकी पेमेंट"
         : "Pay a small advance online and settle balance only after inspection",
     },
     {
       icon: "⭐",
       title: hi ? "भरोसेमंद विक्रेता स्कोर" : "Verified Reliability Scores",
       desc: hi
-        ? "KYC सत्यापित दुकानदार और खरीदारों की वास्तविक रेटिंग"
+        ? "KYC वेरिफाइड दुकानदार और खरीदारों की वास्तविक रेटिंग"
         : "Admin-verified sellers with transparent pickup reliability scores",
     },
   ];
 
   const stats = [
     { value: "50+", label: hi ? "स्थानीय सप्लायर" : "Local Suppliers" },
-    { value: "₹0", label: hi ? "डिलीवरी शुल्क" : "Delivery Fees" },
+    { value: "₹0", label: hi ? "डिलीवरी चार्ज" : "Delivery Fees" },
     { value: "100%", label: hi ? "सुरक्षित एडवांस" : "Protected Advance" },
   ];
 
@@ -59,7 +59,7 @@ export function WhyKridha() {
           {reasons.map((reason, index) => (
             <div
               key={index}
-              className="bg-white/10 backdrop-blur border border-white/20 rounded-card p-5"
+              className="bg-white/10 backdrop-blur border border-white/20 rounded-card p-4 sm:p-5"
             >
               <div className="w-11 h-11 bg-white/20 rounded-full flex items-center justify-center text-xl mb-3.5 mx-auto">
                 {reason.icon}
@@ -72,7 +72,7 @@ export function WhyKridha() {
           ))}
         </div>
 
-        <div className="grid grid-cols-3 gap-6 max-w-2xl mx-auto">
+        <div className="grid grid-cols-3 gap-3 sm:gap-6 max-w-2xl mx-auto">
           {stats.map((s) => (
             <div key={s.label}>
               <div className="text-2xl sm:text-display-sm font-bold text-kridha-accent">

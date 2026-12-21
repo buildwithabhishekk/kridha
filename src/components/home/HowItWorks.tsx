@@ -12,7 +12,7 @@ export function HowItWorks() {
       image: "/images/social-media.webp",
       title: hi ? "नज़दीकी सामान खोजें" : "Discover Nearby Suppliers",
       desc: hi
-        ? "अपने आसपास 1–50 किमी के सत्यापित स्थानीय व्यापारियों और मिलों के थोक भाव देखें।"
+        ? "अपने आसपास 1–50 किमी के वेरिफाइड स्थानीय व्यापारियों और मिलों के थोक भाव देखें।"
         : "Browse verified local wholesalers and mills within 1–50 km with transparent bulk price tiers.",
     },
     {
@@ -24,7 +24,7 @@ export function HowItWorks() {
     },
     {
       image: "/images/onboarding.webp",
-      title: hi ? "जाँचें, भुगतान करें और ले जाएं" : "Inspect, Settle & Self-Pickup",
+      title: hi ? "जाँचें, पेमेंट करें और ले जाएं" : "Inspect, Settle & Self-Pickup",
       desc: hi
         ? "दुकान पर माल जाँचें, बाकी राशि चुकाएं और 4-अंकों का OTP दिखाकर ऑर्डर पूरा करें।"
         : "Inspect goods at the store, pay the remaining balance, and share your 4-digit OTP to complete.",
@@ -43,16 +43,16 @@ export function HowItWorks() {
           </h2>
           <p className="text-body-sm text-[var(--color-text-muted)] max-w-xl mx-auto">
             {hi
-              ? "बिना डिलीवरी शुल्क और बिना बिचौलियों के सीधा और सुरक्षित थोक व्यापार"
+              ? "बिना डिलीवरी चार्ज और बिना बिचौलियों के सीधा और सुरक्षित थोक व्यापार"
               : "Direct, transparent hyperlocal wholesale self-pickup in three simple steps."}
           </p>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 lg:gap-6">
           {steps.map((step, index) => (
             <div
               key={index}
-              className="bg-[var(--color-surface)] dark:bg-surface-dark rounded-card shadow-card p-6 border border-[var(--color-border)]"
+              className="bg-[var(--color-surface)] dark:bg-surface-dark rounded-card shadow-card p-5 lg:p-6 border border-[var(--color-border)]"
             >
               <div className="w-9 h-9 bg-kridha-primary text-white rounded-full flex items-center justify-center font-bold text-sm mb-4">
                 {index + 1}
@@ -62,7 +62,7 @@ export function HowItWorks() {
                 alt={step.title}
                 width={200}
                 height={150}
-                className="h-36 object-contain mx-auto mb-4"
+                className="h-28 lg:h-36 object-contain mx-auto mb-4"
                 loading="lazy"
               />
               <h3 className="text-h5 font-semibold text-[var(--color-text)] mb-2">
@@ -82,7 +82,7 @@ export function HowItWorks() {
             </h3>
             <p className="mt-2 text-body-sm text-[var(--color-text-muted)]">
               {hi
-                ? "उत्पाद खोजने से लेकर सुरक्षित ऑनलाइन एडवांस और पिकअप तक की पूरी प्रक्रिया देखें।"
+                ? "सामान खोजने से लेकर ऑनलाइन एडवांस और पिकअप तक का पूरा तरीका देखें।"
                 : "Watch the complete buyer journey — from PostGIS nearby discovery to secure checkout."}
             </p>
           </div>

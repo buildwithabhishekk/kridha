@@ -16,28 +16,28 @@ const FAQS = [
     qEn: "How does Kridha work?",
     qHi: "Kridha कैसे काम करता है?",
     aEn: "Browse nearby verified suppliers, pick your pickup window and date, and pay a small advance online to reserve stock. Visit the store, inspect the goods, pay the remaining balance via Razorpay payment link, and share your 4-digit OTP to complete pickup.",
-    aHi: "अपने पास के सत्यापित सप्लायर चुनें, पिकअप तारीख और समय तय करें और छोटा एडवांस ऑनलाइन देकर स्टॉक बुक करें। दुकान पर जाकर सामान जाँचें, बाकी राशि Razorpay लिंक से चुकाएं और 4-अंकों का OTP बताकर सामान ले लें।",
+    aHi: "अपने पास के वेरिफाइड दुकानदार चुनें, पिकअप तारीख और समय तय करें और छोटा एडवांस ऑनलाइन देकर स्टॉक बुक करें। दुकान पर जाकर सामान जाँचें, बाकी पैसे Razorpay लिंक से चुकाएं और 4-अंकों का OTP बताकर सामान ले लें।",
   },
   {
     id: "q2",
     qEn: "Is my payment secure?",
-    qHi: "क्या मेरा भुगतान सुरक्षित है?",
+    qHi: "क्या मेरा पेमेंट सुरक्षित है?",
     aEn: "Yes. All advance and remaining payments run through Razorpay with server-side HMAC-SHA256 signature verification, amount/currency validation, and idempotent webhook reconciliation.",
-    aHi: "हाँ। सभी एडवांस और बकाया भुगतान Razorpay के माध्यम से सर्वर-साइड HMAC-SHA256 सत्यापन और सुरक्षित रिकॉन्सिलिएशन के साथ होते हैं।",
+    aHi: "हाँ। सभी एडवांस और बाकी पेमेंट Razorpay के ज़रिए सर्वर-साइड जांच के साथ पूरी तरह सुरक्षित होते हैं।",
   },
   {
     id: "q3",
     qEn: "How are sellers verified?",
-    qHi: "विक्रेताओं का सत्यापन कैसे होता है?",
+    qHi: "दुकानदारों का वेरिफिकेशन कैसे होता है?",
     aEn: "Every seller submits PAN, bank details (stored AES-256-GCM encrypted at rest), and store address for admin KYC review before they can list products.",
-    aHi: "हर विक्रेता को उत्पाद जोड़ने से पहले पैन, बैंक विवरण (AES-256-GCM एन्क्रिप्टेड) और दुकान के पते की एडमिन KYC जांच से गुज़रना होता है।",
+    aHi: "हर दुकानदार को सामान जोड़ने से पहले पैन, बैंक डिटेल (एन्क्रिप्टेड) और दुकान के पते की एडमिन KYC जांच से गुज़रना होता है।",
   },
   {
     id: "q4",
     qEn: "What if the goods do not match what was listed?",
     qHi: "यदि सामान दिखाए गए विवरण से मेल न खाए तो क्या होगा?",
     aEn: "Because you pay only a small booking advance online and inspect the goods in person before paying the balance, you retain full leverage at pickup.",
-    aHi: "चूँकि आप ऑनलाइन केवल छोटा बुकिंग एडवांस देते हैं और पूरा भुगतान दुकान पर सामान देखने के बाद ही करते हैं, इसलिए गुणवत्ता जाँचे बिना आपको बाकी राशि नहीं देनी होती।",
+    aHi: "क्योंकि आप ऑनलाइन सिर्फ छोटा बुकिंग एडवांस देते हैं और बाकी पेमेंट दुकान पर सामान देखने के बाद ही करते हैं, इसलिए सामान जाँचे बिना आपको पूरे पैसे नहीं देने होते।",
   },
   {
     id: "q5",
@@ -75,7 +75,7 @@ export function KridhaFAQ() {
               href="/support"
               className="text-kridha-primary font-semibold hover:underline"
             >
-              {hi ? "सहायता केंद्र पर जाएं" : "Visit Help Centre"}
+              {hi ? "मदद केंद्र पर जाएं" : "Visit Help Centre"}
             </Link>
             {hi ? " या हमें सीधे ईमेल करें।" : " or email us directly."}
           </p>
