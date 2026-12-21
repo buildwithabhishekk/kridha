@@ -251,7 +251,10 @@ export interface CartItem {
   product: {
     nameEn: string;
     nameHi?: string | null;
+    category: ProductCategory;
     unit: ProductUnit;
+    unitIncrement: number;
+    minOrderQuantity: number;
     imageUrls: string[];
     seller: { storeName: string; city: string };
   };

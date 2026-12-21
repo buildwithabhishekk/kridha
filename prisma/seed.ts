@@ -492,26 +492,37 @@ async function main() {
       }
       productCount++;
 
-      // Upsert deterministic price tiers
+      // Upsert deterministic price tiers aligned strictly to `unitIncrement` steps
+      const tier1MaxQty = tmpl.minOrderQuantity * 4;
+      const tier2MinQty = tier1MaxQty + tmpl.unitIncrement;
+
       await prisma.priceTier.upsert({
         where: { id: `seed-tier-1-${prodId}` },
-        update: { pricePerUnit: tmpl.basePrice },
+        update: {
+          minQty: tmpl.minOrderQuantity,
+          maxQty: tier1MaxQty,
+          pricePerUnit: tmpl.basePrice,
+        },
         create: {
           id: `seed-tier-1-${prodId}`,
           productId: prodId,
           minQty: tmpl.minOrderQuantity,
-          maxQty: tmpl.minOrderQuantity * 4,
+          maxQty: tier1MaxQty,
           pricePerUnit: tmpl.basePrice,
         },
       });
 
       await prisma.priceTier.upsert({
         where: { id: `seed-tier-2-${prodId}` },
-        update: { pricePerUnit: tmpl.bulkPrice },
+        update: {
+          minQty: tier2MinQty,
+          maxQty: null,
+          pricePerUnit: tmpl.bulkPrice,
+        },
         create: {
           id: `seed-tier-2-${prodId}`,
           productId: prodId,
-          minQty: tmpl.minOrderQuantity * 4 + 1,
+          minQty: tier2MinQty,
           maxQty: null,
           pricePerUnit: tmpl.bulkPrice,
         },

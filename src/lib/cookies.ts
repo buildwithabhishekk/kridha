@@ -60,6 +60,16 @@ export function setAuthCookies(
     path: "/",
     maxAge: 60 * 15,
   });
+
+  // Non-sensitive 7-day presence flag visible to proxy.ts on protected page routes
+  // (since `kridha_refresh` is strictly path-scoped to `/api/auth`).
+  res.cookies.set("kridha_has_session", "1", {
+    httpOnly: true,
+    secure: IS_PROD,
+    sameSite: "lax",
+    path: "/",
+    maxAge: 60 * 60 * 24 * 7,
+  });
 }
 
 /**
@@ -83,6 +93,13 @@ export function clearAuthCookies(res: NextResponse): void {
   });
   res.cookies.set("kridha_access_exp", "", {
     httpOnly: false,
+    secure: IS_PROD,
+    sameSite: "lax",
+    maxAge: 0,
+    path: "/",
+  });
+  res.cookies.set("kridha_has_session", "", {
+    httpOnly: true,
     secure: IS_PROD,
     sameSite: "lax",
     maxAge: 0,

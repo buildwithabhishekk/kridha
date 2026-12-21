@@ -51,6 +51,7 @@ const PUBLIC_GET_PATTERNS = [
   /^\/api\/products$/,
   /^\/api\/products\/deals$/,
   /^\/api\/products\/(?!mine(?:\/|$))[^\/]+$/,
+  /^\/api\/sellers\/(?!profile(?:\/|$)|payouts(?:\/|$))[^\/]+$/,
   /^\/api\/reviews$/,
 ];
 
@@ -151,7 +152,9 @@ export async function proxy(req: NextRequest) {
   //     (when access cookie expired after 15m, let the page mount so Axios refreshes silently)
   if (PROTECTED_USER_PAGES.some((p) => pathname.startsWith(p))) {
     const accessToken = req.cookies.get("kridha_access")?.value;
-    const hasRefresh = Boolean(req.cookies.get("kridha_refresh")?.value);
+    const hasRefresh =
+      Boolean(req.cookies.get("kridha_refresh")?.value) ||
+      req.cookies.get("kridha_has_session")?.value === "1";
 
     if (accessToken) {
       try {
@@ -169,6 +172,11 @@ export async function proxy(req: NextRequest) {
     const loginUrl = new URL("/login", req.url);
     loginUrl.searchParams.set("redirect", `${pathname}${search}`);
     return NextResponse.redirect(loginUrl);
+  }
+
+  // Non-API pages (including `/admin/login`) must never fall through to the `/api/*` JSON auth gate
+  if (!pathname.startsWith("/api/")) {
+    return NextResponse.next();
   }
 
   // 1. Cron routes — constant-time secret check, no IP rate limit

@@ -25,7 +25,9 @@ export const upstash: UpstashRedis | null = isUpstash
 // Development: local Docker Redis
 let _localRedis: RedisClientType | null = null;
 
-if (isLocal && !isUpstash) {
+const isBuildPhase = process.env.NEXT_PHASE === "phase-production-build";
+
+if (isLocal && !isUpstash && !isBuildPhase) {
   _localRedis = createClient({
     url: process.env.REDIS_URL,
     socket: {

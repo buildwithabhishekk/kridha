@@ -54,6 +54,16 @@ export function calcAdvance(orderTotal: number): number {
 }
 
 /**
+ * Default client-side platform fee preview matching `PlatformConfig`:
+ * 2.0% of seller order subtotal, clamped to [₹10, ₹500] per seller.
+ * Authoritative server calculation in `orderService.create` reads `PlatformConfig`.
+ */
+export function calcPlatformFee(sellerTotal: number): number {
+  if (sellerTotal <= 0) return 0;
+  return roundMoney(Math.min(500, Math.max(10, sellerTotal * 0.02)));
+}
+
+/**
  * Delegates to the canonical refund tier calculator in `src/lib/refund.ts`
  * so frontend previews and backend cancellation ledgers never drift.
  */
