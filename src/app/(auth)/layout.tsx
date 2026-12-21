@@ -1,6 +1,7 @@
 import Image from 'next/image';
 import { LanguageToggle } from '@/components/shared/LanguageToggle';
 import { ThemeToggle } from '@/components/shared/ThemeToggle';
+import { AuthMainWrapper } from '@/components/layout/AuthMainWrapper';
 import Link from 'next/link';
 
 
@@ -23,8 +24,8 @@ export default async function AuthLayout({ children }: AuthLayoutProps) {
                 </div>
             </header>
 
-            <main className="flex-1 flex items-center justify-center px-page-x py-8">
-                <div className="max-w-form mx-auto w-full">{children}</div>
+            <main className="flex-1 flex items-center justify-center px-page-x py-6 sm:py-8">
+                <AuthMainWrapper>{children}</AuthMainWrapper>
             </main>
 
             <div className="pb-6 text-center text-label-sm text-[var(--color-text-muted)]">

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useForm } from 'react-hook-form';
@@ -12,7 +12,7 @@ import { LoginInput, LoginSchema, SignupInput, SignupSchema } from '@/schemas';
 import { api } from '@/lib/api';
 import { useQueryClient } from '@tanstack/react-query';
 import toast from '@/lib/toastNotifications';
-import { AUTH_QUERY_KEY, fetchCurrentUser } from '@/hooks/useAuth';
+import { AUTH_QUERY_KEY, fetchCurrentUser, useAuth } from '@/hooks/useAuth';
 import { startTokenRefresher } from '@/lib/tokenRefresher';
 
 /** Restricts post-login redirects strictly to same-origin relative paths (blocks `//evil.com`). */
@@ -62,6 +62,15 @@ export default function AuthPage({ defaultTab = 'login' }: AuthPageProps) {
             ? '/seller-registration'
             : '/profile/dashboard';
     const redirectUrl = safeRedirect(searchParams.get('redirect'), defaultRedirect);
+
+    // If the visitor already has an active or silently-refreshable 7-day session,
+    // forward them immediately instead of stranding them on /login.
+    const { isLoggedIn, loading: authLoading } = useAuth();
+    useEffect(() => {
+        if (!authLoading && isLoggedIn) {
+            router.replace(redirectUrl);
+        }
+    }, [authLoading, isLoggedIn, redirectUrl, router]);
 
     // ── Login ─────────────────────────────────────────────────────────────────
     async function handleLogin(values: LoginInput) {

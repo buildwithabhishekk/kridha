@@ -206,8 +206,18 @@ export function AddProductModal({ open, onClose, onSave }: Props) {
                 onSave();
                 handleClose();
             }
-        } catch {
-            setSubmitErr(`${t("submit_error")}`);
+        } catch (err) {
+            const e = err as {
+                response?: { status?: number; data?: { code?: string; message?: string } };
+            };
+            if (e.response?.status === 403 || e.response?.data?.code === 'SELLER_NOT_VERIFIED') {
+                setSubmitErr(
+                    e.response?.data?.message ||
+                        'Your seller KYC is still pending admin verification. Products can be added once verified.',
+                );
+            } else {
+                setSubmitErr(e.response?.data?.message || `${t("submit_error")}`);
+            }
         }
     }
 
