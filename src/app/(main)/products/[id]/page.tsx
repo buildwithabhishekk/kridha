@@ -38,7 +38,7 @@ import { useLangStore } from "@/stores/langStore";
 import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/Button";
 import { ProductWithRelations } from "@/repo/product.repo";
-import { applyDeal, calcAdvance, calcUnitPrice, roundMoney } from "@/lib/pricing";
+import { applyDeal, calcAdvance, calcPlatformFee, calcUnitPrice, roundMoney } from "@/lib/pricing";
 import { resolveProductImages } from "@/lib/productImages";
 import { DAYS_MAP } from "@/types/dashboard";
 import toast from "@/lib/toastNotifications";
@@ -73,7 +73,7 @@ const CATEGORY_LABELS: Record<string, { en: string; hi: string }> = {
 };
 
 const UNIT_HI: Record<string, string> = {
-  KG: "किग्रा",
+  KG: "किलो",
   GRAM: "ग्राम",
   LITRE: "लीटर",
   ML: "मिली",
@@ -237,26 +237,43 @@ export default function ProductDetailPage({
     [product?.priceTiers],
   );
 
-  const { baseUnitPrice, effectiveUnitPrice, totalPrice, advancePreview } =
-    useMemo(() => {
-      if (!sortedTiers.length) {
-        return {
-          baseUnitPrice: 0,
-          effectiveUnitPrice: 0,
-          totalPrice: 0,
-          advancePreview: 0,
-        };
-      }
-      const base = calcUnitPrice(effectiveQty, sortedTiers);
-      const discounted = applyDeal(base, product?.dealDiscountPercent ?? null);
-      const total = roundMoney(discounted * effectiveQty);
+  // Snaps any clicked tier threshold UP to the nearest valid `minQty + k * stepQty` quantity
+  function snapToValidStep(rawTarget: number): number {
+    if (stepQty <= 0) return Math.min(maxQty, Math.max(minQty, rawTarget));
+    const steps = Math.ceil(Math.max(0, rawTarget - minQty) / stepQty);
+    const snapped = roundMoney(minQty + steps * stepQty);
+    if (snapped <= maxQty) return snapped;
+    const maxSteps = Math.floor(Math.max(0, maxQty - minQty) / stepQty);
+    return roundMoney(minQty + maxSteps * stepQty);
+  }
+
+  const {
+    baseUnitPrice,
+    effectiveUnitPrice,
+    totalPrice,
+    advancePreview,
+    platformFeePreview,
+  } = useMemo(() => {
+    if (!sortedTiers.length) {
       return {
-        baseUnitPrice: base,
-        effectiveUnitPrice: discounted,
-        totalPrice: total,
-        advancePreview: calcAdvance(total),
+        baseUnitPrice: 0,
+        effectiveUnitPrice: 0,
+        totalPrice: 0,
+        advancePreview: 0,
+        platformFeePreview: 0,
       };
-    }, [sortedTiers, effectiveQty, product?.dealDiscountPercent]);
+    }
+    const base = calcUnitPrice(effectiveQty, sortedTiers);
+    const discounted = applyDeal(base, product?.dealDiscountPercent ?? null);
+    const total = roundMoney(discounted * effectiveQty);
+    return {
+      baseUnitPrice: base,
+      effectiveUnitPrice: discounted,
+      totalPrice: total,
+      advancePreview: calcAdvance(total),
+      platformFeePreview: calcPlatformFee(total),
+    };
+  }, [sortedTiers, effectiveQty, product?.dealDiscountPercent]);
 
   const addToCart = useMutation({
     mutationFn: (item: CartPayload) => api.post("/cart", item),
@@ -275,7 +292,13 @@ export default function ProductDetailPage({
         return;
       }
       const code = ex.response?.data?.code;
-      if (code === "INSUFFICIENT_STOCK") {
+      if (code === "INVALID_QUANTITY") {
+        setCartError(
+          hi
+            ? `कृपया ${minQty} ${unitLabel} से शुरू करके +${stepQty} ${unitLabel} के अंतराल में मात्रा चुनें।`
+            : `Quantity must start at ${minQty} ${unitLabel} in steps of +${stepQty} ${unitLabel}.`,
+        );
+      } else if (code === "INSUFFICIENT_STOCK") {
         setCartError(
           hi
             ? "इतनी मात्रा में स्टॉक उपलब्ध नहीं है।"
@@ -338,7 +361,7 @@ export default function ProductDetailPage({
       return;
     }
     await navigator.clipboard.writeText(shareUrl).catch(() => {});
-    toast.success(hi ? "उत्पाद का लिंक कॉपी किया गया!" : "Product link copied!");
+    toast.success(hi ? "सामान का लिंक कॉपी हो गया!" : "Product link copied!");
   }
 
   if (pLoad) {
@@ -365,16 +388,16 @@ export default function ProductDetailPage({
       <div className="max-w-xl mx-auto px-4 py-24 text-center space-y-4">
         <AlertCircle className="w-12 h-12 text-muted-DEFAULT dark:text-muted-dark mx-auto" />
         <h1 className="text-xl font-bold text-[var(--color-text)]">
-          {hi ? "उत्पाद नहीं मिला" : "Product not found"}
+          {hi ? "सामान नहीं मिला" : "Product not found"}
         </h1>
         <p className="text-sm text-muted-DEFAULT dark:text-muted-dark">
           {hi
-            ? "यह उत्पाद हटा दिया गया है या अभी उपलब्ध नहीं है।"
+            ? "यह सामान हटा दिया गया है या अभी उपलब्ध नहीं है।"
             : "This listing may have been removed or is no longer active."}
         </p>
         <Button variant="primary" asChild>
           <Link href="/products">
-            {hi ? "उत्पाद सूची पर वापस जाएं" : "Back to Products"}
+            {hi ? "सभी सामान पर वापस जाएं" : "Back to Products"}
           </Link>
         </Button>
       </div>
@@ -404,7 +427,7 @@ export default function ProductDetailPage({
 
   return (
     <div className="min-h-screen bg-background-DEFAULT dark:bg-background-dark">
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-8">
+      <div className="max-w-6xl mx-auto px-3.5 sm:px-6 py-4 sm:py-6 space-y-6 sm:space-y-8">
         {/* Breadcrumb */}
         <div className="flex items-center justify-between gap-4">
           <Link
@@ -412,7 +435,7 @@ export default function ProductDetailPage({
             className="inline-flex items-center gap-1.5 text-sm font-medium text-muted-DEFAULT dark:text-muted-dark hover:text-kridha-primary transition-colors"
           >
             <ArrowLeft className="w-4 h-4" />
-            {hi ? "सभी उत्पाद पर वापस जाएं" : "Back to Products"}
+            {hi ? "सभी सामान पर वापस जाएं" : "Back to Products"}
           </Link>
           <button
             type="button"
@@ -424,10 +447,12 @@ export default function ProductDetailPage({
           </button>
         </div>
 
-        {/* Main 2-Column Layout */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          {/* ── LEFT COLUMN: Gallery + Specs + Seller ────────────────────── */}
-          <div className="lg:col-span-5 space-y-5">
+        {/* Responsive E-Commerce Grid:
+            Mobile: Gallery -> Buy Box (Title, Price, Tiers, Add to Cart) -> Specs & Seller
+            Desktop (lg+): Left 5 cols (Gallery + Specs + Seller) | Right 7 cols (Buy Box) */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-8 items-start">
+          {/* ── 1. GALLERY (Mobile: top | Desktop: left top) ─────────────── */}
+          <div className="order-1 lg:col-span-5 space-y-3">
             {/* Primary Media Card */}
             <div className="relative rounded-xl overflow-hidden border border-border-DEFAULT dark:border-border-dark bg-[var(--color-surface)] dark:bg-surface-dark aspect-[4/3]">
               <Image
@@ -489,11 +514,15 @@ export default function ProductDetailPage({
               </div>
             )}
 
+          </div>
+
+          {/* ── 3. SPECS & SUPPLIER (Mobile: below Buy Box | Desktop: left col below gallery) */}
+          <div className="order-3 lg:col-span-5 space-y-4">
             {/* Specifications & Description Card */}
-            <div className="rounded-xl border border-border-DEFAULT dark:border-border-dark bg-[var(--color-surface)] dark:bg-surface-dark p-5 space-y-4">
+            <div className="rounded-xl border border-border-DEFAULT dark:border-border-dark bg-[var(--color-surface)] dark:bg-surface-dark p-4 sm:p-5 space-y-4">
               <div className="flex items-center gap-2 text-sm font-bold text-[var(--color-text)]">
                 <Package className="w-4 h-4 text-kridha-primary" />
-                {hi ? "उत्पाद का विवरण" : "Product Specifications"}
+                {hi ? "सामान की जानकारी" : "Product Specifications"}
               </div>
               {product.description && (
                 <p className="text-sm text-muted-DEFAULT dark:text-muted-dark leading-relaxed">
@@ -503,7 +532,7 @@ export default function ProductDetailPage({
               <dl className="grid grid-cols-2 gap-3 pt-2 border-t border-border-DEFAULT dark:border-border-dark text-xs">
                 <div className="bg-background-DEFAULT dark:bg-gray-800/60 rounded-lg p-3">
                   <dt className="text-muted-DEFAULT dark:text-muted-dark">
-                    {hi ? "इकाई (यूनिट)" : "Unit"}
+                    {hi ? "यूनिट" : "Unit"}
                   </dt>
                   <dd className="font-semibold text-[var(--color-text)] mt-0.5">
                     {unitLabel}
@@ -511,7 +540,7 @@ export default function ProductDetailPage({
                 </div>
                 <div className="bg-background-DEFAULT dark:bg-gray-800/60 rounded-lg p-3">
                   <dt className="text-muted-DEFAULT dark:text-muted-dark">
-                    {hi ? "न्यूनतम ऑर्डर" : "Minimum Order"}
+                    {hi ? "कम से कम ऑर्डर" : "Minimum Order"}
                   </dt>
                   <dd className="font-semibold text-[var(--color-text)] mt-0.5">
                     {product.minOrderQuantity} {unitLabel}
@@ -519,7 +548,7 @@ export default function ProductDetailPage({
                 </div>
                 <div className="bg-background-DEFAULT dark:bg-gray-800/60 rounded-lg p-3">
                   <dt className="text-muted-DEFAULT dark:text-muted-dark">
-                    {hi ? "मात्रा चरण (स्टेप)" : "Order Step"}
+                    {hi ? "बढ़ाने का स्टेप" : "Order Step"}
                   </dt>
                   <dd className="font-semibold text-[var(--color-text)] mt-0.5">
                     +{product.unitIncrement} {unitLabel}
@@ -543,11 +572,19 @@ export default function ProductDetailPage({
                   {product.seller.storeName.charAt(0)}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <Store className="w-3.5 h-3.5 text-kridha-primary flex-shrink-0" />
-                    <p className="font-semibold text-sm text-[var(--color-text)] truncate">
-                      {product.seller.storeName}
-                    </p>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <Store className="w-3.5 h-3.5 text-kridha-primary flex-shrink-0" />
+                      <p className="font-semibold text-sm text-[var(--color-text)] truncate">
+                        {product.seller.storeName}
+                      </p>
+                    </div>
+                    <Link
+                      href={`/sellers/${product.seller.id}`}
+                      className="text-xs font-semibold text-kridha-primary hover:underline flex-shrink-0"
+                    >
+                      {hi ? "दुकान देखें →" : "View Store →"}
+                    </Link>
                   </div>
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-DEFAULT dark:text-muted-dark mt-1">
                     <span className="inline-flex items-center gap-1">
@@ -570,8 +607,8 @@ export default function ProductDetailPage({
             )}
           </div>
 
-          {/* ── RIGHT COLUMN: Pricing, Tiers, Order Configuration, CTAs ─── */}
-          <div className="lg:col-span-7 space-y-5">
+          {/* ── 2. BUY BOX (Mobile: immediately below image | Desktop: right 7 cols) */}
+          <div className="order-2 lg:col-span-7 lg:row-span-2 lg:col-start-6 lg:row-start-1 space-y-4 sm:space-y-5">
             {/* Title & Meta */}
             <div className="space-y-2">
               <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -611,41 +648,53 @@ export default function ProductDetailPage({
             </div>
 
             {/* Pricing + Bulk Tiers Card */}
-            <div className="rounded-xl border border-border-DEFAULT dark:border-border-dark bg-[var(--color-surface)] dark:bg-surface-dark p-5 space-y-4">
-              <div className="flex flex-wrap items-end justify-between gap-4">
+            <div className="rounded-xl border border-border-DEFAULT dark:border-border-dark bg-[var(--color-surface)] dark:bg-surface-dark p-4 sm:p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3.5">
                 <div>
-                  <p className="text-xs font-medium text-muted-DEFAULT dark:text-muted-dark mb-1">
-                    {hi ? "वर्तमान दर (प्रति यूनिट)" : "Current Unit Rate"}
+                  <p className="text-xs font-medium text-muted-DEFAULT dark:text-muted-dark mb-0.5">
+                    {hi ? "आज का भाव (प्रति यूनिट)" : "Current Unit Rate"}
                   </p>
-                  <div className="flex items-baseline gap-2">
-                    <span className="text-3xl font-bold text-kridha-primary">
+                  <div className="flex items-baseline gap-2 flex-wrap">
+                    <span className="text-2xl sm:text-3xl font-bold text-kridha-primary">
                       ₹{effectiveUnitPrice.toLocaleString("en-IN")}
                     </span>
                     {hasDiscount && baseUnitPrice > effectiveUnitPrice && (
-                      <span className="text-base line-through text-muted-DEFAULT dark:text-muted-dark">
+                      <span className="text-sm sm:text-base line-through text-muted-DEFAULT dark:text-muted-dark">
                         ₹{baseUnitPrice.toLocaleString("en-IN")}
                       </span>
                     )}
-                    <span className="text-sm text-muted-DEFAULT dark:text-muted-dark">
+                    <span className="text-xs sm:text-sm text-muted-DEFAULT dark:text-muted-dark">
                       / {unitLabel}
                     </span>
                   </div>
                 </div>
 
-                <div className="text-left sm:text-right bg-background-DEFAULT dark:bg-gray-800/60 px-4 py-2.5 rounded-lg border border-border-DEFAULT dark:border-border-dark">
-                  <p className="text-xs text-muted-DEFAULT dark:text-muted-dark">
-                    {hi
-                      ? `कुल अनुमानित राशि (${effectiveQty} ${unitLabel})`
-                      : `Order Subtotal (${effectiveQty} ${unitLabel})`}
-                  </p>
-                  <p className="text-lg font-bold text-[var(--color-text)]">
-                    ₹{totalPrice.toLocaleString("en-IN")}
-                  </p>
-                  <p className="text-[11px] text-kridha-primary font-medium">
-                    {hi
-                      ? `अनुमानित बुकिंग एडवांस: ₹${advancePreview.toLocaleString("en-IN")}`
-                      : `Est. Booking Advance: ₹${advancePreview.toLocaleString("en-IN")}`}
-                  </p>
+                {/* Full-width balanced summary box on mobile, compact right-aligned on sm+ */}
+                <div className="w-full sm:w-auto sm:min-w-[230px] bg-background-DEFAULT dark:bg-gray-800/60 px-3.5 py-2.5 rounded-lg border border-border-DEFAULT dark:border-border-dark space-y-1">
+                  <div className="flex items-center justify-between gap-4">
+                    <span className="text-xs text-muted-DEFAULT dark:text-muted-dark">
+                      {hi
+                        ? `कुल (${effectiveQty} ${unitLabel})`
+                        : `Subtotal (${effectiveQty} ${unitLabel})`}
+                    </span>
+                    <span className="text-base font-bold text-[var(--color-text)]">
+                      ₹{totalPrice.toLocaleString("en-IN")}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-4 text-[11px]">
+                    <span className="text-kridha-primary font-medium">
+                      {hi ? "बुकिंग एडवांस" : "Booking Advance"}
+                    </span>
+                    <span className="font-semibold text-kridha-primary">
+                      ₹{advancePreview.toLocaleString("en-IN")}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-4 text-[11px] text-muted-DEFAULT dark:text-muted-dark">
+                    <span>
+                      {hi ? "प्लेटफॉर्म चार्ज (2%, शामिल)" : "Platform fee (2%, incl.)"}
+                    </span>
+                    <span>₹{platformFeePreview.toLocaleString("en-IN")}</span>
+                  </div>
                 </div>
               </div>
 
@@ -653,7 +702,7 @@ export default function ProductDetailPage({
               {sortedTiers.length > 0 && (
                 <div className="pt-4 border-t border-border-DEFAULT dark:border-border-dark">
                   <p className="text-xs font-semibold uppercase tracking-wider text-muted-DEFAULT dark:text-muted-dark mb-2.5">
-                    {hi ? "थोक मूल्य स्लैब (Price Tiers)" : "Wholesale Price Tiers"}
+                    {hi ? "थोक रेट स्लैब" : "Wholesale Price Tiers"}
                   </p>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                     {sortedTiers.map((tier) => {
@@ -669,11 +718,7 @@ export default function ProductDetailPage({
                           key={tier.id}
                           type="button"
                           onClick={() => {
-                            const target = Math.min(
-                              maxQty,
-                              Math.max(minQty, Math.ceil(tier.minQty)),
-                            );
-                            setQty(target);
+                            setQty(snapToValidStep(tier.minQty));
                             setCartItemId(null);
                             setCartError("");
                           }}
@@ -709,16 +754,16 @@ export default function ProductDetailPage({
             </div>
 
             {/* Order Configuration Card */}
-            <div className="rounded-xl border border-border-DEFAULT dark:border-border-dark bg-[var(--color-surface)] dark:bg-surface-dark p-5 space-y-5">
+            <div className="rounded-xl border border-border-DEFAULT dark:border-border-dark bg-[var(--color-surface)] dark:bg-surface-dark p-4 sm:p-5 space-y-4 sm:space-y-5">
               {/* Step 1: Quantity */}
-              <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center justify-between gap-3">
                 <div>
                   <p className="text-sm font-semibold text-[var(--color-text)]">
-                    {hi ? "1. मात्रा चुनें (Quantity)" : "1. Select Quantity"}
+                    {hi ? "1. कितना लेना है" : "1. Select Quantity"}
                   </p>
                   <p className="text-xs text-muted-DEFAULT dark:text-muted-dark">
                     {hi
-                      ? `न्यूनतम ${minQty} ${unitLabel} · चरण +${stepQty} ${unitLabel}`
+                      ? `कम से कम ${minQty} ${unitLabel} · स्टेप +${stepQty} ${unitLabel}`
                       : `Min ${minQty} ${unitLabel} · Step +${stepQty} ${unitLabel}`}
                   </p>
                 </div>
@@ -736,7 +781,7 @@ export default function ProductDetailPage({
                   >
                     <Minus className="w-4 h-4" />
                   </button>
-                  <div className="px-4 h-10 flex items-center justify-center text-sm font-bold text-[var(--color-text)] min-w-[92px]">
+                  <div className="px-3 h-10 flex items-center justify-center text-xs sm:text-sm font-bold text-[var(--color-text)] min-w-[76px] sm:min-w-[92px]">
                     {effectiveQty} {unitLabel}
                   </div>
                   <button
@@ -785,7 +830,7 @@ export default function ProductDetailPage({
                   <p className="text-sm font-semibold text-[var(--color-text)] mb-2.5 flex items-center gap-1.5">
                     <Clock className="w-4 h-4 text-kridha-primary" />
                     {hi
-                      ? "3. पिकअप समय स्लॉट चुनें (IST)"
+                      ? "3. पिकअप का समय चुनें (IST)"
                       : "3. Choose Pickup Time Slot (IST)"}
                   </p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -955,11 +1000,11 @@ export default function ProductDetailPage({
           <div className="flex items-center justify-between gap-4 mb-5">
             <div>
               <h2 className="text-lg font-bold text-[var(--color-text)]">
-                {hi ? "सत्यापित खरीदार समीक्षाएं" : "Verified Buyer Reviews"}
+                {hi ? "ग्राहकों के रिव्यू" : "Verified Buyer Reviews"}
               </h2>
               <p className="text-xs text-muted-DEFAULT dark:text-muted-dark">
                 {hi
-                  ? "केवल पिकअप पूरा करने वाले खरीदार ही समीक्षा लिख सकते हैं।"
+                  ? "सिर्फ पिकअप पूरा करने वाले ग्राहक ही रिव्यू लिख सकते हैं।"
                   : "Only buyers who completed pickup can leave a review."}
               </p>
             </div>
@@ -967,7 +1012,7 @@ export default function ProductDetailPage({
               <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 text-sm font-bold">
                 <Star className="w-4 h-4 fill-amber-400 text-amber-400" />
                 {avgRating.toFixed(1)} · {reviewCount}{" "}
-                {hi ? "समीक्षाएं" : reviewCount === 1 ? "review" : "reviews"}
+                {hi ? "रिव्यू" : reviewCount === 1 ? "review" : "reviews"}
               </div>
             )}
           </div>
@@ -986,7 +1031,7 @@ export default function ProductDetailPage({
               <Star className="w-8 h-8 text-muted-DEFAULT/50 mx-auto" />
               <p className="text-sm font-semibold text-[var(--color-text)]">
                 {hi
-                  ? "इस उत्पाद के लिए अभी कोई समीक्षा नहीं है"
+                  ? "इस सामान के लिए अभी कोई रिव्यू नहीं है"
                   : "No reviews yet for this product"}
               </p>
               <p className="text-xs text-muted-DEFAULT dark:text-muted-dark">
@@ -1001,7 +1046,7 @@ export default function ProductDetailPage({
                 const reviewerName =
                   r.buyer?.name ??
                   r.user?.name ??
-                  (hi ? "सत्यापित खरीदार" : "Verified Buyer");
+                  (hi ? "वेरिफाइड ग्राहक" : "Verified Buyer");
                 return (
                   <div
                     key={r.id}

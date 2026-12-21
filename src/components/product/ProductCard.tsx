@@ -56,7 +56,7 @@ const CATEGORY_LABELS: Record<string, { en: string; hi: string }> = {
 };
 
 const UNIT_HI: Record<string, string> = {
-  KG: "किग्रा",
+  KG: "किलो",
   GRAM: "ग्राम",
   LITRE: "लीटर",
   ML: "मिली",
@@ -146,12 +146,12 @@ export function ProductCard({ product }: { product: Product }) {
         </div>
 
         {/* Body */}
-        <div className="flex flex-col flex-1 p-3.5">
-          <div className="flex items-center justify-between gap-2 text-[11px] text-muted-DEFAULT dark:text-muted-dark mb-1">
+        <div className="flex flex-col flex-1 p-2.5 sm:p-3.5">
+          <div className="flex items-center justify-between gap-1.5 text-[11px] text-muted-DEFAULT dark:text-muted-dark mb-1">
             <span className="font-medium truncate">{catLabel}</span>
             <span className="px-1.5 py-0.5 rounded bg-gray-100 dark:bg-gray-800 text-[10px] font-medium flex-shrink-0">
               {hi
-                ? `न्यूनतम ${product.minOrderQuantity} ${unitDisplay}`
+                ? `मिन. ${product.minOrderQuantity} ${unitDisplay}`
                 : `Min ${product.minOrderQuantity} ${unitDisplay}`}
             </span>
           </div>

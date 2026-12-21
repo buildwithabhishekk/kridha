@@ -1,23 +1,19 @@
-import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
-import jwt from "jsonwebtoken";
+import { Navbar } from "@/components/layout/Navbar";
+import { Footer } from "@/components/layout/Footer";
+import { AuthGuard } from "@/components/layout/AuthGuard";
 
-export default async function ProtectedLayout({
+export default function ProtectedLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  const token = (await cookies()).get("kridha_access")?.value;
-
-  if (!token) {
-    redirect("/login");
-  }
-
-  try {
-    jwt.verify(token, process.env.JWT_SECRET!);
-  } catch {
-    redirect("/login");
-  }
-
-  return children;
+  return (
+    <AuthGuard>
+      <div className="flex flex-col min-h-screen bg-[var(--color-bg)]">
+        <Navbar />
+        <main className="flex-1">{children}</main>
+        <Footer />
+      </div>
+    </AuthGuard>
+  );
 }
