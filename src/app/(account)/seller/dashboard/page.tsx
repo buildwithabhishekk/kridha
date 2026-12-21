@@ -975,6 +975,7 @@ export default function SellerDashboardPage() {
               ? `${profile.sellerRatingCount} reviews`
               : undefined
           }
+          href="/seller/reviews"
         />
         <StatCard
           icon={<BarChart2 className="w-4 h-4" />}
@@ -1215,14 +1216,14 @@ export default function SellerDashboardPage() {
               icon: <FileText className="w-4 h-4" />,
             },
             {
-              href: "/seller/notifications",
-              label: "Notifications",
-              icon: <Bell className="w-4 h-4" />,
+              href: "/seller/reviews",
+              label: "Reviews",
+              icon: <Star className="w-4 h-4" />,
             },
             {
-              href: "/products",
-              label: "Browse Marketplace",
-              icon: <Store className="w-4 h-4" />,
+              href: "/seller/payouts",
+              label: "Payouts",
+              icon: <CreditCard className="w-4 h-4" />,
             },
           ].map((item) => (
             <Link
