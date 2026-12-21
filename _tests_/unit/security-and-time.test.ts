@@ -9,6 +9,7 @@ import {
   maskPanNumber,
 } from "@/lib/crypto";
 import { istDayOfWeek, istTimeToUTCDate } from "@/lib/time";
+import { logger } from "@/lib/logger";
 
 describe("AES-256-GCM field encryption (src/lib/crypto.ts)", () => {
   it("encrypts and round-trips plaintext back accurately", () => {
@@ -35,10 +36,17 @@ describe("AES-256-GCM field encryption (src/lib/crypto.ts)", () => {
     expect(decryptField("LEGACY_PLAIN")).toBe("LEGACY_PLAIN");
   });
 
-  it("returns null on tampered ciphertext auth tag", () => {
-    const encrypted = encryptField("999988887777")!;
-    const tampered = encrypted.slice(0, -2) + (encrypted.endsWith("00") ? "ff" : "00");
-    expect(decryptField(tampered)).toBeNull();
+  it("returns null on tampered ciphertext auth tag and logs a security alert", () => {
+    const errSpy = jest.spyOn(logger, "error").mockImplementation(() => undefined as never);
+    try {
+      const encrypted = encryptField("999988887777")!;
+      const tampered =
+        encrypted.slice(0, -2) + (encrypted.endsWith("00") ? "ff" : "00");
+      expect(decryptField(tampered)).toBeNull();
+      expect(errSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      errSpy.mockRestore();
+    }
   });
 
   it("masks encrypted bank account and PAN numbers cleanly", () => {
