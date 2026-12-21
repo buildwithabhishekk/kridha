@@ -1,61 +1,180 @@
-'use client';
+"use client";
 
-import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
-import Image from 'next/image';
-import { Button } from '@/components/ui/Button';
-import Link from 'next/link';
+/**
+ * Context-aware 404 Not Found page (`src/app/not-found.tsx`).
+ *
+ * Security & UX guarantees:
+ * - Zero automatic redirect timer (prevents accidentally bouncing admins onto the public
+ *   homepage with an active `kridha_admin` cookie and no logout control).
+ * - Adapts navigation to the active route surface (`/admin/*`, `/seller/*`, `/profile/*`, public)
+ *   and provides a direct Admin Logout button whenever an admin hits an unknown `/admin/*` URL.
+ */
+
+import { useState } from "react";
+import Image from "next/image";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import {
+  ArrowLeft,
+  LogOut,
+  Home,
+  ShoppingBag,
+  ShieldAlert,
+} from "lucide-react";
+import { Button } from "@/components/ui/Button";
+import { useLangStore } from "@/stores/langStore";
 
 export default function NotFoundPage() {
-    const router = useRouter();
-    const [countdown, setCountdown] = useState(5);
-    useEffect(() => {
-        const timer = setInterval(() => {
-            setCountdown((prev) => prev - 1);
-        }, 1000);
+  const pathname = usePathname() ?? "";
+  const router = useRouter();
+  const { lang } = useLangStore();
+  const hi = lang === "hi";
+  const [loggingOut, setLoggingOut] = useState(false);
 
-        return () => clearInterval(timer);
-    }, []);
+  const isAdminArea = pathname.startsWith("/admin");
+  const isSellerArea = pathname.startsWith("/seller");
+  const isProfileArea = pathname.startsWith("/profile");
 
+  async function handleAdminLogout() {
+    setLoggingOut(true);
+    try {
+      await fetch("/api/admin/auth/logout", {
+        method: "POST",
+        credentials: "include",
+      }).catch(() => {});
+      router.replace("/admin/login");
+      router.refresh();
+    } finally {
+      setLoggingOut(false);
+    }
+  }
 
-    // ✅ Separate effect for navigation
-    useEffect(() => {
-        if (countdown === 0) {
-            router.push('/');
-        }
-    }, [countdown, router]);
-
-    return (
-        <div className="min-h-screen bg-[var(--color-bg)] flex items-center justify-center px-page-x py-8 relative">
-            <Image
-                src="/images/kridha_logo_nav.png"
-                alt=""
-                fill
-                className="object-cover opacity-5"
-            />
-            <div className="max-w-form w-full bg-[var(--color-surface)] rounded-modal shadow-modal border border-[var(--color-border)] p-8 text-center relative z-10">
-                <Image src="/images/kridha_logo_nav.png" alt="Kridha" width={48} height={48} className="mx-auto mb-6" />
-                <div className="relative">
-                    <div className="text-[8rem] font-bold text-kridha-secondary leading-none">404</div>
-                    <div className="absolute inset-0 flex items-center justify-center">
-                        <h1 className="text-display-md font-bold text-[var(--color-text)]">पेज नहीं मिला</h1>
-                    </div>
-                </div>
-                <p className="text-body-md text-[var(--color-text-muted)] mt-4">
-                    यह पेज exist नहीं करता। होम पर जाएं।
-                </p>
-                <p className="text-label-sm text-muted mt-2">
-                    {countdown} seconds में redirect होगा...
-                </p>
-                <div className="flex flex-col sm:flex-row gap-4 mt-8">
-                    <Button variant="primary" size="lg" className="flex-1" asChild>
-                        <Link href="/">होम पर जाएं</Link>
-                    </Button>
-                    <Button variant="ghost" size="lg" className="flex-1" asChild>
-                        <Link href="/products">Products देखें</Link>
-                    </Button>
-                </div>
+  return (
+    <div className="min-h-screen bg-background-DEFAULT dark:bg-background-dark flex items-center justify-center px-page-x py-8">
+      <div className="max-w-md w-full bg-[var(--color-surface)] dark:bg-surface-dark rounded-modal shadow-modal border border-border-DEFAULT dark:border-border-dark p-7 sm:p-8 text-center">
+        <div className="flex justify-center mb-4">
+          {isAdminArea ? (
+            <div className="w-12 h-12 rounded-2xl bg-amber-100 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 flex items-center justify-center">
+              <ShieldAlert className="w-6 h-6" />
             </div>
+          ) : (
+            <Image
+              src="/images/kridha_logo_nav.png"
+              alt="Kridha"
+              width={48}
+              height={48}
+            />
+          )}
         </div>
-    );
+
+        <p className="text-6xl font-extrabold text-kridha-primary/25 dark:text-kridha-primary/30 leading-none select-none">
+          404
+        </p>
+        <h1 className="text-xl sm:text-2xl font-bold text-[var(--color-text)] mt-2">
+          {isAdminArea
+            ? "Admin Page Not Found"
+            : hi
+              ? "पेज नहीं मिला"
+              : "Page Not Found"}
+        </h1>
+        <p className="text-sm text-muted-DEFAULT dark:text-muted-dark mt-2 leading-relaxed">
+          {isAdminArea
+            ? "This admin route does not exist. Return to the Admin Panel or sign out of your admin session."
+            : hi
+              ? "आप जिस पेज को खोज रहे हैं वह उपलब्ध नहीं है या हटा दिया गया है।"
+              : "The page you are looking for does not exist or may have been moved."}
+        </p>
+
+        <div className="flex flex-col sm:flex-row gap-3 mt-7">
+          {isAdminArea ? (
+            <>
+              <Button variant="primary" size="lg" className="flex-1" asChild>
+                <Link
+                  href="/admin/sellers"
+                  className="inline-flex items-center justify-center gap-2"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  Admin Panel
+                </Link>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="lg"
+                className="flex-1"
+                loading={loggingOut}
+                onClick={() => void handleAdminLogout()}
+              >
+                <LogOut className="w-4 h-4 mr-1.5" />
+                Admin Logout
+              </Button>
+            </>
+          ) : isSellerArea ? (
+            <>
+              <Button variant="primary" size="lg" className="flex-1" asChild>
+                <Link
+                  href="/seller/dashboard"
+                  className="inline-flex items-center justify-center gap-2"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  {hi ? "विक्रेता डैशबोर्ड" : "Seller Hub"}
+                </Link>
+              </Button>
+              <Button variant="outline" size="lg" className="flex-1" asChild>
+                <Link
+                  href="/products"
+                  className="inline-flex items-center justify-center gap-2"
+                >
+                  <ShoppingBag className="w-4 h-4" />
+                  {hi ? "सामान देखें" : "Products"}
+                </Link>
+              </Button>
+            </>
+          ) : isProfileArea ? (
+            <>
+              <Button variant="primary" size="lg" className="flex-1" asChild>
+                <Link
+                  href="/profile/dashboard"
+                  className="inline-flex items-center justify-center gap-2"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  {hi ? "मेरा खाता" : "My Account"}
+                </Link>
+              </Button>
+              <Button variant="outline" size="lg" className="flex-1" asChild>
+                <Link
+                  href="/products"
+                  className="inline-flex items-center justify-center gap-2"
+                >
+                  <ShoppingBag className="w-4 h-4" />
+                  {hi ? "सामान देखें" : "Products"}
+                </Link>
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button variant="primary" size="lg" className="flex-1" asChild>
+                <Link
+                  href="/"
+                  className="inline-flex items-center justify-center gap-2"
+                >
+                  <Home className="w-4 h-4" />
+                  {hi ? "होम पर जाएं" : "Go to Home"}
+                </Link>
+              </Button>
+              <Button variant="outline" size="lg" className="flex-1" asChild>
+                <Link
+                  href="/products"
+                  className="inline-flex items-center justify-center gap-2"
+                >
+                  <ShoppingBag className="w-4 h-4" />
+                  {hi ? "सामान देखें" : "Browse Products"}
+                </Link>
+              </Button>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
 }

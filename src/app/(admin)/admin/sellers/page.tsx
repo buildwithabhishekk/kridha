@@ -96,7 +96,7 @@ export default function AdminSellersPage() {
         )}
 
         {/* Table */}
-        <div className="bg-gray-900 border border-gray-800 rounded-2xl overflow-hidden">
+        <div className="bg-gray-900 border border-gray-800 rounded-2xl overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-gray-800/60 border-b border-gray-800">
               <tr>
