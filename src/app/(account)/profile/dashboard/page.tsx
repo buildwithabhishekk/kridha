@@ -6,6 +6,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm, useWatch } from "react-hook-form";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
+  Store,
+  ArrowRight,
   Pencil,
   X,
   MapPin,
@@ -586,7 +588,7 @@ export default function BuyerProfilePage() {
   const [avatarOpen, setAvatarOpen] = useState(false);
   const [delOpen, setDelOpen] = useState(false);
 
-  const { user, loading: isLoading } = useAuth();
+  const { user, isSeller, loading: isLoading } = useAuth();
   const { data: ordersData } = useQuery<{ meta: { total: number } }>({
     queryKey: ["orders-count"],
     queryFn: () => api.get("/orders?limit=1").then((r) => r.data),
@@ -695,7 +697,7 @@ export default function BuyerProfilePage() {
               className="flex items-center gap-1.5 px-4 py-2 rounded-xl border border-kridha-primary text-kridha-primary text-label-sm font-semibold hover:bg-kridha-secondary dark:hover:bg-kridha-primary/10 transition-all"
             >
               <Pencil className="w-3.5 h-3.5" />
-              {lang === "hi" ? "प्रोफ़ाइल संपादित करें" : "Edit Profile"}
+              {lang === "hi" ? "प्रोफ़ाइल एडिट करें" : "Edit Profile"}
             </button>
             <Link
               href="/profile/notifications"
@@ -713,6 +715,33 @@ export default function BuyerProfilePage() {
           </div>
         </div>
       </div>
+
+      {/* Seller onboarding banner for existing Buyers */}
+      {!isSeller && (
+        <div className="bg-kridha-secondary/60 dark:bg-kridha-primary/10 border border-kridha-primary/30 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-kridha-primary/15 text-kridha-primary flex items-center justify-center flex-shrink-0">
+              <Store className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-sm sm:text-base font-bold text-[var(--color-text)]">
+                {lang === "hi" ? "Kridha पर सामान बेचें" : "Become a Seller on Kridha"}
+              </h2>
+              <p className="text-xs text-muted-DEFAULT dark:text-muted-dark mt-0.5">
+                {lang === "hi"
+                  ? "अपनी दुकान या मिल जोड़ें और सीधे नज़दीकी किराना खरीदारों को थोक माल बेचें।"
+                  : "List your store or mill to sell directly to nearby kirana buyers with zero delivery overhead."}
+              </p>
+            </div>
+          </div>
+          <Button variant="primary" size="sm" asChild className="flex-shrink-0">
+            <Link href="/seller-registration" className="inline-flex items-center gap-1.5">
+              {lang === "hi" ? "स्टोर रजिस्टर करें" : "Register Store"}
+              <ArrowRight className="w-3.5 h-3.5" />
+            </Link>
+          </Button>
+        </div>
+      )}
 
       {/* Stats */}
       <div className="grid grid-cols-3 gap-3">
@@ -740,7 +769,7 @@ export default function BuyerProfilePage() {
       <div className="bg-[var(--color-surface)] dark:bg-surface-dark border border-border-DEFAULT dark:border-border-dark rounded-2xl px-5 py-4">
         <div className="flex items-center justify-between mb-2">
           <p className="text-label-sm font-semibold text-[var(--color-text)]">
-            {lang === "hi" ? "विश्वसनीयता स्कोर" : "Reliability Score"}
+            {lang === "hi" ? "भरोसा स्कोर" : "Reliability Score"}
           </p>
           <p className="text-label-sm font-bold text-kridha-primary">
             {user.reliabilityScore}%
@@ -772,7 +801,7 @@ export default function BuyerProfilePage() {
       {/* Profile Details */}
       <Section
         icon={<MapPin className="w-4 h-4" />}
-        title={lang === "hi" ? "प्रोफ़ाइल विवरण" : "Profile Details"}
+        title={lang === "hi" ? "प्रोफ़ाइल जानकारी" : "Profile Details"}
         action={editBtn}
       >
         <KV label={lang === "hi" ? "नाम" : "Name"} value={user.name} />
@@ -803,10 +832,10 @@ export default function BuyerProfilePage() {
       {/* Account Metrics */}
       <Section
         icon={<Star className="w-4 h-4" />}
-        title={lang === "hi" ? "खाता विवरण" : "Account Metrics"}
+        title={lang === "hi" ? "अकाउंट जानकारी" : "Account Metrics"}
       >
         <KV
-          label={lang === "hi" ? "विश्वसनीयता" : "Reliability"}
+          label={lang === "hi" ? "भरोसा स्कोर" : "Reliability"}
           value={`${user.reliabilityScore}%`}
         />
         <KV
@@ -819,7 +848,7 @@ export default function BuyerProfilePage() {
         />
         <div className="flex items-start justify-between py-2.5 gap-4">
           <span className="text-label-sm text-muted-DEFAULT dark:text-muted-dark min-w-[120px]">
-            {lang === "hi" ? "खाता स्थिति" : "Account status"}
+            {lang === "hi" ? "अकाउंट स्टेटस" : "Account status"}
           </span>
           {user.isFlagged ? (
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-red-100 dark:bg-red-950/40 text-error border border-red-200 dark:border-red-800">
@@ -848,7 +877,7 @@ export default function BuyerProfilePage() {
       {/* Quick Links */}
       <Section
         icon={<Package className="w-4 h-4" />}
-        title={lang === "hi" ? "त्वरित लिंक" : "Quick Links"}
+        title={lang === "hi" ? "ज़रूरी लिंक" : "Quick Links"}
       >
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
           {[
@@ -859,7 +888,7 @@ export default function BuyerProfilePage() {
             },
             {
               href: "/products",
-              label: lang === "hi" ? "उत्पाद खोजें" : "Browse Products",
+              label: lang === "hi" ? "सामान खोजें" : "Browse Products",
               icon: <ShoppingCart className="w-4 h-4" />,
             },
             {
@@ -874,12 +903,12 @@ export default function BuyerProfilePage() {
             },
             {
               href: "/profile/notifications",
-              label: lang === "hi" ? "सूचनाएं" : "Notifications",
+              label: lang === "hi" ? "नोटिफिकेशन" : "Notifications",
               icon: <Bell className="w-4 h-4" />,
             },
             {
               href: "/support",
-              label: lang === "hi" ? "सहायता केंद्र" : "Help & Support",
+              label: lang === "hi" ? "मदद केंद्र" : "Help & Support",
               icon: <AlertCircle className="w-4 h-4" />,
             },
           ].map((item) => (

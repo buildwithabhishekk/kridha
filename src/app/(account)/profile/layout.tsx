@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -11,33 +12,73 @@ import {
   ListCollapse,
   Search,
   Heart,
+  X,
 } from "lucide-react";
 import { AuthGuard } from "@/components/layout/AuthGuard";
 import { ThemeToggle } from "@/components/shared/ThemeToggle";
 import { LanguageToggle } from "@/components/shared/LanguageToggle";
 import * as Dialog from "@radix-ui/react-dialog";
-import { X } from "lucide-react";
 import { RoleToggle } from "@/components/shared/RoleToggle";
 import { LogoutButton } from "@/components/shared/LogoutButton";
 import Script from "next/script";
 import { useLangStore } from "@/stores/langStore";
 
 const buyerNav = [
-  { href: "/profile/dashboard", labelEn: "Dashboard", labelHi: "डैशबोर्ड", icon: User },
-  { href: "/products", labelEn: "Search Products", labelHi: "उत्पाद खोजें", icon: Search },
-  { href: "/profile/favorites", labelEn: "Favorites", labelHi: "पसंदीदा", icon: Heart },
-  { href: "/profile/cart", labelEn: "Cart", labelHi: "कार्ट", icon: ShoppingCart },
-  { href: "/profile/orders", labelEn: "My Orders", labelHi: "मेरे ऑर्डर", icon: Box },
+  {
+    href: "/profile/dashboard",
+    labelEn: "Overview",
+    labelHi: "मेरा खाता",
+    icon: User,
+  },
+  {
+    href: "/products",
+    labelEn: "Browse Goods",
+    labelHi: "सामान खोजें",
+    icon: Search,
+  },
+  {
+    href: "/profile/favorites",
+    labelEn: "Favorites",
+    labelHi: "पसंदीदा",
+    icon: Heart,
+  },
+  {
+    href: "/profile/cart",
+    labelEn: "Cart",
+    labelHi: "कार्ट",
+    icon: ShoppingCart,
+  },
+  {
+    href: "/profile/orders",
+    labelEn: "My Orders",
+    labelHi: "मेरे ऑर्डर",
+    icon: Box,
+  },
 ];
 
 const accountNav = [
-  { href: "/profile/notifications", labelEn: "Notifications", labelHi: "सूचनाएं", icon: Bell },
+  {
+    href: "/profile/notifications",
+    labelEn: "Notifications",
+    labelHi: "नोटिफिकेशन",
+    icon: Bell,
+  },
 ];
 
 const bottomTabs = [
-  { href: "/profile/dashboard", labelEn: "Dashboard", labelHi: "डैशबोर्ड", icon: User },
-  { href: "/profile/cart", labelEn: "Cart", labelHi: "कार्ट", icon: ShoppingCart },
-  { href: "/products", labelEn: "Browse", labelHi: "खोजें", icon: Search },
+  {
+    href: "/profile/dashboard",
+    labelEn: "Account",
+    labelHi: "खाता",
+    icon: User,
+  },
+  {
+    href: "/profile/cart",
+    labelEn: "Cart",
+    labelHi: "कार्ट",
+    icon: ShoppingCart,
+  },
+  { href: "/products", labelEn: "Browse", labelHi: "सामान", icon: Search },
   { href: "/profile/orders", labelEn: "Orders", labelHi: "ऑर्डर", icon: Box },
   { href: "#", labelEn: "More", labelHi: "अधिक", icon: ListCollapse },
 ];
@@ -50,8 +91,9 @@ export default function AccountLayout({
   const pathname = usePathname();
   const { lang } = useLangStore();
   const hi = lang === "hi";
+  const [moreOpen, setMoreOpen] = useState(false);
 
-  const renderNav = (items: typeof buyerNav) =>
+  const renderNav = (items: typeof buyerNav, closeOnClick = false) =>
     items.map((item) => {
       const active = pathname === item.href;
       const Icon = item.icon;
@@ -59,14 +101,17 @@ export default function AccountLayout({
         <Link
           key={item.href}
           href={item.href}
-          className={`flex items-center gap-3 px-4 py-3 rounded-lg text-body-sm transition ${
+          onClick={() => {
+            if (closeOnClick) setMoreOpen(false);
+          }}
+          className={`flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-body-sm transition ${
             active
               ? "bg-kridha-secondary text-kridha-primary font-semibold"
               : "text-[var(--color-text-muted)] hover:bg-background-subtle"
           }`}
         >
-          <Icon className="w-4 h-4" />
-          {hi ? item.labelHi : item.labelEn}
+          <Icon className="w-4 h-4 flex-shrink-0" />
+          <span className="truncate">{hi ? item.labelHi : item.labelEn}</span>
         </Link>
       );
     });
@@ -74,60 +119,67 @@ export default function AccountLayout({
   return (
     <AuthGuard>
       <div className="min-h-screen bg-[var(--color-bg)]">
-        <aside className="hidden lg:block bg-[var(--color-surface)] dark:bg-surface-dark border-r border-[var(--color-border)] h-screen fixed left-0 top-0 pt-6 pb-6 overflow-y-auto z-sticky w-64">
-          <div className="flex items-center px-4 mb-6 justify-between">
+        {/* Desktop Sidebar (w-64): Logo + Language/Theme toggles on row 1, full-width RoleToggle on row 2 */}
+        <aside className="hidden lg:block bg-[var(--color-surface)] dark:bg-surface-dark border-r border-[var(--color-border)] h-screen fixed left-0 top-0 pt-5 pb-6 overflow-y-auto z-sticky w-64">
+          <div className="flex items-center justify-between gap-2 px-3 mb-4">
             <Link
               href="/"
-              className="flex items-center hover:cursor-pointer gap-3"
+              className="flex items-center gap-2 min-w-0 flex-shrink-0"
             >
               <Image
                 src="/images/kridha_logo_nav.png"
                 alt="Kridha"
-                width={36}
-                height={36}
+                width={30}
+                height={30}
               />
-              <span className="text-h5 font-bold text-kridha-primary">
+              <span className="text-base font-bold text-kridha-primary tracking-tight">
                 Kridha
               </span>
             </Link>
-            <ThemeToggle />
-          </div>
-          <div className="flex justify-around gap-2">
-            <RoleToggle />
-            <LanguageToggle />
-          </div>
-          <div className="mt-8 px-2 space-y-1">
-            {renderNav(buyerNav)}
-            <div className="text-label-sm font-semibold text-[var(--color-text-muted)] px-4 mb-2">
-              {hi ? "खाता" : "Account"}
+            <div className="flex items-center gap-1.5 flex-shrink-0">
+              <LanguageToggle />
+              <ThemeToggle />
             </div>
-            {renderNav(accountNav)}
-            <div className="mt-2">
-              <LogoutButton />
+          </div>
+
+          <div className="px-3 mb-5">
+            <RoleToggle fullWidth />
+          </div>
+
+          <div className="px-2 space-y-1">
+            {renderNav(buyerNav)}
+            <div className="pt-4 mt-4 border-t border-[var(--color-border)]">
+              <div className="text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)] px-3.5 mb-2">
+                {hi ? "अकाउंट" : "Account"}
+              </div>
+              {renderNav(accountNav)}
+              <div className="mt-1">
+                <LogoutButton />
+              </div>
             </div>
           </div>
         </aside>
 
         <div className="lg:ml-64">
-          <div className="lg:hidden px-page-x py-4 flex items-center justify-between border-b border-[var(--color-border)] bg-[var(--color-surface)]">
-            <div className="flex items-center gap-3">
+          <div className="lg:hidden px-page-x py-3.5 flex items-center justify-between border-b border-[var(--color-border)] bg-[var(--color-surface)]">
+            <Link href="/" className="flex items-center gap-2.5">
               <Image
                 src="/images/kridha_logo_nav.png"
                 alt="Kridha"
-                width={36}
-                height={36}
+                width={32}
+                height={32}
               />
               <span className="text-h5 font-bold text-kridha-primary">
                 Kridha
               </span>
-            </div>
-            <div className="flex items-center gap-2">
+            </Link>
+            <div className="flex items-center gap-1.5">
               <LanguageToggle />
               <ThemeToggle />
               <Link
                 href="/profile/notifications"
-                aria-label="Notifications"
-                className="p-2 rounded-btn hover:bg-kridha-primary/20 transition"
+                aria-label={hi ? "नोटिफिकेशन" : "Notifications"}
+                className="p-2 rounded-btn hover:bg-kridha-primary/15 transition"
               >
                 <Bell className="w-5 h-5 text-[var(--color-text-muted)]" />
               </Link>
@@ -142,45 +194,63 @@ export default function AccountLayout({
             const active = pathname === tab.href;
             const Icon = tab.icon;
 
-            // 🔥 MORE BUTTON
             if (tab.labelEn === "More") {
               return (
-                <Dialog.Root key="more">
+                <Dialog.Root
+                  key="more"
+                  open={moreOpen}
+                  onOpenChange={setMoreOpen}
+                >
                   <Dialog.Trigger asChild>
-                    <button className="flex flex-col items-center gap-1">
+                    <button
+                      type="button"
+                      className="flex flex-col items-center gap-1"
+                    >
                       <Icon className="w-5 h-5 text-[var(--color-text-muted)]" />
-                      <span className="text-label-sm">{hi ? tab.labelHi : tab.labelEn}</span>
+                      <span className="text-label-sm">
+                        {hi ? tab.labelHi : tab.labelEn}
+                      </span>
                     </button>
                   </Dialog.Trigger>
 
-                  {/* 🔥 BOTTOM SHEET */}
                   <Dialog.Portal>
                     <Dialog.Overlay className="fixed inset-0 bg-black/40 backdrop-blur-sm z-overlay" />
 
                     <Dialog.Content className="fixed bottom-0 left-0 right-0 bg-[var(--color-surface)] rounded-t-2xl p-4 max-h-[85vh] overflow-y-auto z-modal animate-slide-up">
-                      {/* HEADER */}
                       <div className="flex items-center justify-between mb-4">
                         <Dialog.Title className="text-base font-semibold">
                           {hi ? "मेनू" : "Menu"}
                         </Dialog.Title>
 
                         <Dialog.Close asChild>
-                          <button className="p-2 rounded-full hover:bg-gray-100 dark:hover:bg-gray-800 transition">
+                          <button
+                            type="button"
+                            aria-label={hi ? "बंद करें" : "Close"}
+                            className="p-2 rounded-full hover:bg-gray-100 dark:hover:bg-gray-800 transition"
+                          >
                             <X className="w-5 h-5" />
                           </button>
                         </Dialog.Close>
                       </div>
 
-                      <div className="mb-6">
-                        <div className="space-y-1">{renderNav(buyerNav)}</div>
+                      <div className="mb-4">
+                        <RoleToggle
+                          fullWidth
+                          onSelect={() => setMoreOpen(false)}
+                        />
                       </div>
 
-                      {/* ACCOUNT NAV */}
-                      <div>
+                      <div className="mb-4 space-y-1">
+                        {renderNav(buyerNav, true)}
+                      </div>
+
+                      <div className="pt-3 border-t border-[var(--color-border)]">
                         <p className="text-xs text-[var(--color-text-muted)] mb-2 px-1">
-                          {hi ? "खाता" : "Account"}
+                          {hi ? "अकाउंट" : "Account"}
                         </p>
-                        <div className="space-y-1">{renderNav(accountNav)}</div>
+                        <div className="space-y-1">
+                          {renderNav(accountNav, true)}
+                        </div>
                         <div className="mt-2">
                           <LogoutButton />
                         </div>
@@ -191,7 +261,6 @@ export default function AccountLayout({
               );
             }
 
-            // 🔥 NORMAL TABS
             return (
               <Link
                 key={tab.href}

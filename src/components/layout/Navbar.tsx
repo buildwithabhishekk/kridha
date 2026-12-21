@@ -23,18 +23,14 @@ export function Navbar() {
 
   const navLinks = [
     { href: "/", label: t("home") },
-    { href: "/products", label: t("products") },
-    {
-      href: "/engineering",
-      label: lang === "hi" ? "इंजीनियरिंग" : "Engineering",
-    },
+    { href: "/products", label: lang === "hi" ? "सामान" : "Products" },
     {
       href: "/our-story",
       label: lang === "hi" ? "हमारी कहानी" : "Our Story",
     },
     {
       href: "/support",
-      label: lang === "hi" ? "सहायता" : "Help",
+      label: lang === "hi" ? "मदद" : "Help",
     },
   ];
 
@@ -44,28 +40,28 @@ export function Navbar() {
   return (
     <>
       <header className="sticky top-0 z-sticky w-full bg-[var(--color-surface)]/95 backdrop-blur-md border-b border-[var(--color-border)]">
-        <div className="max-w-page mx-auto flex items-center justify-between h-16 px-page-x md:px-page-x-md gap-4">
+        <div className="max-w-page mx-auto flex items-center justify-between h-16 px-3.5 md:px-5 lg:px-page-x-md gap-2 md:gap-3">
           {/* Brand + Primary Nav */}
-          <div className="flex items-center gap-6 min-w-0">
+          <div className="flex items-center gap-3 lg:gap-6 min-w-0">
             <Link href="/" className="flex items-center flex-shrink-0">
               <Image
                 src="/images/kridha_logo_nav.png"
                 alt="Kridha"
-                width={36}
-                height={36}
-                className="md:hidden"
+                width={34}
+                height={34}
+                className="xl:hidden"
               />
               <Image
                 src="/images/kridha_logo_footer.png"
                 alt="Kridha"
                 height={32}
                 width={120}
-                className="hidden md:block"
+                className="hidden xl:block"
               />
             </Link>
             <nav
               aria-label="Primary navigation"
-              className="hidden lg:flex items-center gap-5"
+              className="hidden md:flex items-center gap-3 lg:gap-5"
             >
               {navLinks.map((link) => (
                 <Link
@@ -84,7 +80,7 @@ export function Navbar() {
           </div>
 
           {/* Desktop Actions */}
-          <div className="hidden md:flex items-center gap-2.5 flex-shrink-0">
+          <div className="hidden md:flex items-center gap-1.5 lg:gap-2.5 flex-shrink-0">
             <LanguageToggle />
             <ThemeToggle />
             {isLoggedIn ? (
@@ -98,15 +94,17 @@ export function Navbar() {
                   <ShoppingCart className="h-5 w-5" />
                 </Link>
                 <Button variant="primary" size="sm" asChild>
-                  <Link href="/profile/dashboard">{t("dashboard")}</Link>
+                  <Link href="/profile/dashboard">{lang === "hi" ? "मेरा खाता" : "My Account"}</Link>
                 </Button>
                 <Button
                   variant="outline"
                   size="sm"
+                  aria-label={t("logout")}
+                  title={t("logout")}
                   onClick={() => setLogoutOpen(true)}
                 >
-                  <LogOut className="w-3.5 h-3.5 mr-1.5" />
-                  {t("logout")}
+                  <LogOut className="w-3.5 h-3.5 lg:mr-1.5" />
+                  <span className="hidden lg:inline">{t("logout")}</span>
                 </Button>
               </>
             ) : (
@@ -138,23 +136,6 @@ export function Navbar() {
               )}
             </button>
           </div>
-        </div>
-
-        {/* Tablet sub-nav row (md..lg) so tablet users get all nav links cleanly */}
-        <div className="hidden md:flex lg:hidden items-center gap-5 px-page-x-md py-2 border-t border-[var(--color-border)] bg-background-DEFAULT/70 dark:bg-background-dark/70">
-          {navLinks.map((link) => (
-            <Link
-              key={link.href}
-              href={link.href}
-              className={`text-xs whitespace-nowrap transition-colors ${
-                isActive(link.href)
-                  ? "text-kridha-primary font-semibold"
-                  : "text-[var(--color-text-muted)] hover:text-kridha-primary"
-              }`}
-            >
-              {link.label}
-            </Link>
-          ))}
         </div>
 
         {/* Mobile Dropdown */}
@@ -192,7 +173,7 @@ export function Navbar() {
                         href="/profile/dashboard"
                         onClick={() => setMobileMenuOpen(false)}
                       >
-                        {t("dashboard")}
+                        {lang === "hi" ? "मेरा खाता" : "My Account"}
                       </Link>
                     </Button>
                     <Button

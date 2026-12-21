@@ -61,7 +61,7 @@ export function LogoutConfirmModal({
                 <AlertTriangle className="w-5 h-5" />
               </div>
               <Dialog.Title className="text-base font-bold text-[var(--color-text)]">
-                {lang === "hi" ? "लॉगआउट की पुष्टि करें" : "Confirm Logout"}
+                {lang === "hi" ? "लॉगआउट करें?" : "Confirm Logout"}
               </Dialog.Title>
             </div>
             <Dialog.Close asChild>

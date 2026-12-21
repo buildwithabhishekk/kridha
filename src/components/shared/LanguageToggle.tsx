@@ -19,10 +19,10 @@ export function LanguageToggle() {
       type="button"
       onClick={toggleLang}
       aria-label={lang === "hi" ? "Switch language to English" : "भाषा हिंदी में बदलें"}
-      className="flex items-center bg-kridha-secondary dark:bg-surface-dark rounded-pill px-2.5 py-1.5 gap-1.5 border border-border-DEFAULT dark:border-border-dark min-h-touch transition-all duration-fast"
+      className="inline-flex items-center bg-kridha-secondary dark:bg-surface-dark rounded-pill px-2 py-1 gap-1 border border-border-DEFAULT dark:border-border-dark h-9 flex-shrink-0 transition-all duration-fast"
     >
       <span
-        className={`text-label-sm transition-opacity duration-fast ${
+        className={`text-xs transition-opacity duration-fast ${
           lang === "hi"
             ? "opacity-100 font-semibold text-kridha-primary"
             : "opacity-45 text-muted"
@@ -30,9 +30,9 @@ export function LanguageToggle() {
       >
         हिं
       </span>
-      <span className="text-muted-DEFAULT text-xs">|</span>
+      <span className="text-muted-DEFAULT text-[10px]">|</span>
       <span
-        className={`text-label-sm transition-opacity duration-fast ${
+        className={`text-xs transition-opacity duration-fast ${
           lang === "en"
             ? "opacity-100 font-semibold text-kridha-primary"
             : "opacity-45 text-muted"
