@@ -12,6 +12,7 @@
  *   local Docker Prometheus + Alertmanager testing.
  */
 
+import { randomUUID } from "crypto";
 import { logger } from "@/lib/logger";
 
 // Supported low-cardinality metric label map.
@@ -56,11 +57,14 @@ interface GaugeDef {
 const getServiceName = () => process.env.OTEL_SERVICE_NAME ?? "kridha-api";
 const getDeployEnv = () =>
   process.env.VERCEL_ENV ?? process.env.NODE_ENV ?? "development";
+const INSTANCE_ID = `${process.env.VERCEL_REGION ?? "local"}-${randomUUID().slice(0, 8)}`;
 
 const counters = new Map<string, CounterDef>();
 const histograms = new Map<string, HistogramDef>();
 const gauges = new Map<string, GaugeDef>();
-let lastFlushTimeNs = BigInt(Date.now()) * BigInt(1_000_000);
+// Fixed per-process start timestamp for OTLP CUMULATIVE temporality (required by Grafana Cloud Mimir)
+let processStartTimeNs = BigInt(Date.now()) * BigInt(1_000_000);
+let lastFlushTimeNs = processStartTimeNs;
 
 /**
  * Serializes a label map into a deterministic lookup key.
@@ -378,7 +382,8 @@ export const metrics = {
     counters.clear();
     histograms.clear();
     gauges.clear();
-    lastFlushTimeNs = BigInt(Date.now()) * BigInt(1_000_000);
+    processStartTimeNs = BigInt(Date.now()) * BigInt(1_000_000);
+    lastFlushTimeNs = processStartTimeNs;
   },
 };
 
@@ -476,28 +481,31 @@ export function drainOtlpMetricsPayload(): Record<string, unknown> | null {
     rawNowNs > lastFlushTimeNs
       ? rawNowNs
       : lastFlushTimeNs + BigInt(1_000_000);
-  const startTimeUnixNano = lastFlushTimeNs.toString();
+  const startTimeUnixNano = processStartTimeNs.toString();
   const timeUnixNano = nowNs.toString();
 
   const otlpMetrics: Array<Record<string, unknown>> = [];
 
   for (const def of counters.values()) {
     if (def.delta.size === 0) continue;
-    const dataPoints = [...def.delta.values()].map((entry) => ({
-      attributes: toOtlpAttributes(entry.labels),
-      startTimeUnixNano,
-      timeUnixNano,
-      asInt: String(Math.round(entry.value)),
-    }));
+    const dataPoints = [...def.delta.keys()]
+      .map((key) => def.cumulative.get(key))
+      .filter((entry): entry is { labels: MetricLabels; value: number } => Boolean(entry))
+      .map((entry) => ({
+        attributes: toOtlpAttributes(entry.labels),
+        startTimeUnixNano,
+        timeUnixNano,
+        asInt: String(Math.round(entry.value)),
+      }));
     def.delta.clear();
 
     otlpMetrics.push({
       name: def.name,
       description: def.help,
-      unit: "1",
+      unit: "",
       sum: {
         dataPoints,
-        aggregationTemporality: 1, // AGGREGATION_TEMPORALITY_DELTA
+        aggregationTemporality: 2, // AGGREGATION_TEMPORALITY_CUMULATIVE (Grafana Cloud Mimir requirement)
         isMonotonic: true,
       },
     });
@@ -505,24 +513,27 @@ export function drainOtlpMetricsPayload(): Record<string, unknown> | null {
 
   for (const def of histograms.values()) {
     if (def.delta.size === 0) continue;
-    const dataPoints = [...def.delta.values()].map((obs) => ({
-      attributes: toOtlpAttributes(obs.labels),
-      startTimeUnixNano,
-      timeUnixNano,
-      count: String(obs.count),
-      sum: obs.sum,
-      explicitBounds: def.bounds,
-      bucketCounts: obs.bucketCounts.map((c) => String(c)),
-    }));
+    const dataPoints = [...def.delta.keys()]
+      .map((key) => def.cumulative.get(key))
+      .filter((obs): obs is HistogramObservation => Boolean(obs))
+      .map((obs) => ({
+        attributes: toOtlpAttributes(obs.labels),
+        startTimeUnixNano,
+        timeUnixNano,
+        count: String(obs.count),
+        sum: obs.sum,
+        explicitBounds: def.bounds,
+        bucketCounts: obs.bucketCounts.map((c) => String(c)),
+      }));
     def.delta.clear();
 
     otlpMetrics.push({
       name: def.name,
       description: def.help,
-      unit: def.unit,
+      unit: "",
       histogram: {
         dataPoints,
-        aggregationTemporality: 1, // AGGREGATION_TEMPORALITY_DELTA
+        aggregationTemporality: 2, // AGGREGATION_TEMPORALITY_CUMULATIVE
       },
     });
   }
@@ -539,7 +550,7 @@ export function drainOtlpMetricsPayload(): Record<string, unknown> | null {
     otlpMetrics.push({
       name: def.name,
       description: def.help,
-      unit: "1",
+      unit: "",
       gauge: { dataPoints },
     });
   }
@@ -554,6 +565,7 @@ export function drainOtlpMetricsPayload(): Record<string, unknown> | null {
           attributes: [
             { key: "service.name", value: { stringValue: getServiceName() } },
             { key: "service.namespace", value: { stringValue: "kridha" } },
+            { key: "service.instance.id", value: { stringValue: INSTANCE_ID } },
             {
               key: "deployment.environment",
               value: { stringValue: getDeployEnv() },
@@ -638,6 +650,17 @@ export async function flushMetricsOtlp(): Promise<void> {
         },
         "OTLP metrics push returned non-2xx",
       );
+    } else {
+      const body = await res.text().catch(() => "");
+      if (body.includes("rejectedDataPoints")) {
+        logger.warn(
+          {
+            detail: body.slice(0, 200),
+            event: "observability.otlp_metrics_partial_reject",
+          },
+          "OTLP metrics push partially rejected",
+        );
+      }
     }
   } catch (err) {
     logger.warn(

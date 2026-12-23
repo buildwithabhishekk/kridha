@@ -51,16 +51,21 @@ describe("Phase 18 service telemetry metrics (Payment, DB, Redis, Health)", () =
     expect(prom).toContain('kridha_health_dependency_up{dependency="redis"} 0');
   });
 
-  test("drains OTLP delta payload with gauges and strictly monotonic timestamps", () => {
+  test("drains OTLP cumulative payload with gauges, empty units, and monotonic timestamps", () => {
     metrics.dbError("health", "connection");
     metrics.dependencyUp("postgres", false);
 
     const first = drainOtlpMetricsPayload() as {
       resourceMetrics: Array<{
+        resource: { attributes: Array<{ key: string; value: { stringValue: string } }> };
         scopeMetrics: Array<{
           metrics: Array<{
             name: string;
-            sum?: { dataPoints: Array<{ startTimeUnixNano: string; timeUnixNano: string }> };
+            unit: string;
+            sum?: {
+              aggregationTemporality: number;
+              dataPoints: Array<{ startTimeUnixNano: string; timeUnixNano: string; asInt: string }>;
+            };
             gauge?: { dataPoints: Array<{ asDouble: number }> };
           }>;
         }>;
@@ -68,6 +73,9 @@ describe("Phase 18 service telemetry metrics (Payment, DB, Redis, Health)", () =
     };
 
     expect(first).not.toBeNull();
+    const resAttrs = first.resourceMetrics[0].resource.attributes;
+    expect(resAttrs.some((a) => a.key === "service.instance.id")).toBe(true);
+
     const list = first.resourceMetrics[0].scopeMetrics[0].metrics;
     const dbMetric = list.find((m) => m.name === "kridha_db_errors_total");
     const gaugeMetric = list.find(
@@ -75,6 +83,9 @@ describe("Phase 18 service telemetry metrics (Payment, DB, Redis, Health)", () =
     );
 
     expect(dbMetric?.sum?.dataPoints[0]).toBeDefined();
+    expect(dbMetric?.sum?.aggregationTemporality).toBe(2);
+    expect(dbMetric?.unit).toBe("");
+    expect(gaugeMetric?.unit).toBe("");
     expect(
       BigInt(dbMetric!.sum!.dataPoints[0].timeUnixNano) >
         BigInt(dbMetric!.sum!.dataPoints[0].startTimeUnixNano),
@@ -83,6 +94,14 @@ describe("Phase 18 service telemetry metrics (Payment, DB, Redis, Health)", () =
 
     // Second drain without new observations returns null
     expect(drainOtlpMetricsPayload()).toBeNull();
+
+    // Subsequent increment exports cumulative total (2) with same startTimeUnixNano
+    metrics.dbError("health", "connection");
+    const second = drainOtlpMetricsPayload() as typeof first;
+    const secondDb = second.resourceMetrics[0].scopeMetrics[0].metrics.find(
+      (m) => m.name === "kridha_db_errors_total",
+    );
+    expect(secondDb?.sum?.dataPoints[0].asInt).toBe("2");
   });
 
   test("flushMetricsOtlp decodes Basic%20 header and fails open with warning on non-2xx", async () => {
