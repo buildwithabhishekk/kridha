@@ -4,6 +4,8 @@
  * Observability invariants:
  * - Known 4xx `AppError` and 422 `ZodError` responses are client errors and NEVER
  *   mark the active OpenTelemetry span as failed.
+ * - Prisma/PostgreSQL infrastructure errors record `kridha_db_errors_total` and map
+ *   to `503 SERVICE_UNAVAILABLE` (or `409 CONCURRENCY_CONFLICT` on `P2034`).
  * - 5xx `AppError` and unexpected runtime exceptions record the error on the active
  *   OTel span (`SpanStatusCode.ERROR`), increment `kridha_errors_total`, and emit a
  *   trace-correlated Pino error log.
@@ -11,10 +13,84 @@
 
 import { NextResponse } from "next/server";
 import { ZodError } from "zod";
+import { Prisma } from "@prisma/client";
 import { SpanStatusCode, trace } from "@opentelemetry/api";
 import { AppError } from "./errors";
 import { logger } from "./logger";
 import { metrics } from "./metrics";
+
+function classifyDbError(err: unknown): {
+  operation: "query" | "transaction";
+  code: "connection" | "timeout" | "lock_conflict" | "pool_exhausted";
+  status: 409 | 503;
+  appCode: string;
+  message: string;
+} | null {
+  if (err instanceof Prisma.PrismaClientInitializationError) {
+    return {
+      operation: "query",
+      code: "connection",
+      status: 503,
+      appCode: "SERVICE_UNAVAILABLE",
+      message: "Database temporarily unavailable. Please try again.",
+    };
+  }
+
+  const rawCode =
+    err instanceof Prisma.PrismaClientKnownRequestError
+      ? err.code
+      : typeof err === "object" && err !== null && "code" in err
+        ? String((err as { code?: unknown }).code)
+        : "";
+
+  if (
+    [
+      "P1001",
+      "P1002",
+      "P1017",
+      "ECONNREFUSED",
+      "57P01",
+      "08001",
+      "08006",
+    ].includes(rawCode)
+  ) {
+    return {
+      operation: "query",
+      code: "connection",
+      status: 503,
+      appCode: "SERVICE_UNAVAILABLE",
+      message: "Database temporarily unavailable. Please try again.",
+    };
+  }
+  if (["P1008", "ETIMEDOUT", "57014"].includes(rawCode)) {
+    return {
+      operation: "query",
+      code: "timeout",
+      status: 503,
+      appCode: "SERVICE_UNAVAILABLE",
+      message: "Database request timed out. Please try again.",
+    };
+  }
+  if (rawCode === "P2024") {
+    return {
+      operation: "query",
+      code: "pool_exhausted",
+      status: 503,
+      appCode: "SERVICE_UNAVAILABLE",
+      message: "Database is busy. Please retry shortly.",
+    };
+  }
+  if (rawCode === "P2034") {
+    return {
+      operation: "transaction",
+      code: "lock_conflict",
+      status: 409,
+      appCode: "CONCURRENCY_CONFLICT",
+      message: "Concurrent update conflict. Please retry.",
+    };
+  }
+  return null;
+}
 
 /**
  * Annotates the active OpenTelemetry span when a server-side failure (5xx) occurs.
@@ -56,6 +132,23 @@ export function handleError(err: unknown): NextResponse {
         meta: err.issues,
       },
       { status: 422 },
+    );
+  }
+
+  const dbErr = classifyDbError(err);
+  if (dbErr) {
+    metrics.dbError(dbErr.operation, dbErr.code);
+    metrics.httpError(dbErr.appCode, dbErr.status);
+    if (dbErr.status >= 500) {
+      markSpanError(err, dbErr.appCode);
+    }
+    logger.error(
+      { err, dbErrorCode: dbErr.code, event: "db.error" },
+      "Database infrastructure error in route handler",
+    );
+    return NextResponse.json(
+      { success: false, code: dbErr.appCode, message: dbErr.message },
+      { status: dbErr.status },
     );
   }
 

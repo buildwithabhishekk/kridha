@@ -7,8 +7,12 @@
 import { NextResponse } from "next/server";
 import { prisma, withRetry } from "@/lib/db";
 import { redis } from "@/lib/redis";
+import { metrics } from "@/lib/metrics";
+import { withLogger } from "@/lib/withLogger";
 
-export async function GET() {
+export const dynamic = "force-dynamic";
+
+export const GET = withLogger(async () => {
   const results = {
     db: "down" as "ok" | "down",
     redis: "down" as "ok" | "down",
@@ -18,22 +22,26 @@ export async function GET() {
     await withRetry(() => prisma.$queryRaw`SELECT 1`);
     results.db = "ok";
   } catch {
-    // Reported as "down" in response payload
+    metrics.dbError("health", "connection");
   }
 
   try {
     await redis.ping();
     results.redis = "ok";
   } catch {
-    // Reported as "down" in response payload
+    metrics.redisError("health");
   }
 
+  metrics.dependencyUp("postgres", results.db === "ok");
+  metrics.dependencyUp("redis", results.redis === "ok");
+
+  // PostgreSQL is mandatory (system of record); Redis is fail-open (degraded, 200)
   const overall =
-    results.db === "ok" && results.redis === "ok"
-      ? "ok"
-      : results.db === "ok" || results.redis === "ok"
-        ? "degraded"
-        : "down";
+    results.db === "down"
+      ? "down"
+      : results.redis === "ok"
+        ? "ok"
+        : "degraded";
 
   const httpStatus = overall === "down" ? 503 : 200;
 
@@ -43,6 +51,9 @@ export async function GET() {
       ...results,
       timestamp: new Date().toISOString(),
     },
-    { status: httpStatus },
+    {
+      status: httpStatus,
+      headers: { "Cache-Control": "no-store" },
+    },
   );
-}
+}, "system.health");
