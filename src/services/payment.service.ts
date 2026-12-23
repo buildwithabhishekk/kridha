@@ -131,15 +131,23 @@ export const paymentService = {
     }
 
     if (!rzOrder) {
-      rzOrder = (await rz.orders
-        .create({
+      const rzStart = Date.now();
+      try {
+        rzOrder = (await rz.orders.create({
           amount: expectedPaise,
           currency: "INR",
           receipt: `${sub.shortId}-${Date.now().toString(36).slice(-4)}`,
-        })
-        .catch(() => {
-          throw ERR.RAZORPAY_ERROR;
         })) as RzOrder;
+        metrics.paymentDuration("create_order", Date.now() - rzStart);
+      } catch (err) {
+        metrics.paymentDuration("create_order", Date.now() - rzStart);
+        metrics.paymentError("create_order", "razorpay_api");
+        logger.error(
+          { err, subOrderId },
+          "Razorpay retry advance order creation failed",
+        );
+        throw ERR.RAZORPAY_ERROR;
+      }
 
       await paymentRepo.recordRetryAdvanceOrder(
         subOrderId,
@@ -172,6 +180,8 @@ export const paymentService = {
       input.razorpaySignature,
     );
     if (!sigValid) {
+      metrics.paymentEvent("verify_fail");
+      metrics.paymentError("verify_checkout", "invalid_signature");
       logger.warn(
         {
           event: "payment.verify_signature_invalid",
@@ -202,11 +212,16 @@ export const paymentService = {
     );
     const rz = getRazorPay();
     let rzPayment: RzPayment;
+    const fetchStart = Date.now();
     try {
       rzPayment = (await rz.payments.fetch(
         input.razorpayPaymentId,
       )) as unknown as RzPayment;
+      metrics.paymentDuration("verify_checkout", Date.now() - fetchStart);
     } catch (err) {
+      metrics.paymentDuration("verify_checkout", Date.now() - fetchStart);
+      metrics.paymentEvent("verify_fail");
+      metrics.paymentError("verify_checkout", "razorpay_api");
       logger.error(
         { err, razorpayPaymentId: input.razorpayPaymentId },
         "Failed to fetch Razorpay payment during checkout verification",
@@ -219,6 +234,8 @@ export const paymentService = {
       (rzPayment.currency && rzPayment.currency.toUpperCase() !== "INR") ||
       !isAmountMatchingPaise(rzPayment.amount, expectedTotalInr)
     ) {
+      metrics.paymentEvent("verify_fail");
+      metrics.paymentError("verify_checkout", "amount_mismatch");
       logger.error(
         {
           event: "payment.verify_amount_mismatch",
@@ -305,8 +322,10 @@ export const paymentService = {
     });
     if (!buyer) throw ERR.INVALID_CREDENTIALS;
 
-    const link = await rz.paymentLink
-      .create({
+    const linkStart = Date.now();
+    let link;
+    try {
+      link = await rz.paymentLink.create({
         amount: Math.round(sub.remainingAmount * 100),
         currency: "INR",
         expire_by: expiresAt,
@@ -316,10 +335,17 @@ export const paymentService = {
           name: buyer.name,
           contact: buyer.phone,
         },
-      })
-      .catch(() => {
-        throw ERR.RAZORPAY_ERROR;
       });
+      metrics.paymentDuration("create_link", Date.now() - linkStart);
+    } catch (err) {
+      metrics.paymentDuration("create_link", Date.now() - linkStart);
+      metrics.paymentError("create_link", "razorpay_api");
+      logger.error(
+        { err, subOrderId },
+        "Razorpay payment link creation failed",
+      );
+      throw ERR.RAZORPAY_ERROR;
+    }
 
     await paymentRepo.updateSubOrderToAwaitingPayment(
       subOrderId,
@@ -409,6 +435,7 @@ export const paymentService = {
       (typeof entity.amount === "number" &&
         !isAmountMatchingPaise(entity.amount, expectedTotalInr))
     ) {
+      metrics.paymentError("webhook", "amount_mismatch");
       logger.error(
         {
           event: "webhook.advance_amount_mismatch",
@@ -494,6 +521,7 @@ export const paymentService = {
       (typeof paidPaise === "number" &&
         !isAmountMatchingPaise(paidPaise, subOrder.remainingAmount))
     ) {
+      metrics.paymentError("webhook", "amount_mismatch");
       logger.error(
         {
           event: "webhook.remaining_amount_mismatch",
@@ -546,6 +574,8 @@ export const paymentService = {
       );
     }
 
+    metrics.paymentEvent("webhook_failed");
+    metrics.paymentError("webhook", "payment_failed");
     logger.warn(
       {
         event: "payment.failed",
@@ -594,6 +624,8 @@ export const paymentService = {
     const entity = payload.payload.refund?.entity;
     if (!entity) return;
     await paymentRepo.updateRefundsToFailed(entity.id);
+    metrics.paymentEvent("refund_failed");
+    metrics.paymentError("webhook", "refund_failed");
     logger.error(
       { event: "refund.failed", refundId: entity.id },
       "Refund failed — manual reconciliation required",
@@ -603,6 +635,8 @@ export const paymentService = {
   async handleDisputeCreated(payload: RazorpayWebhookPayload) {
     const dispute = payload.payload.dispute?.entity;
     if (!dispute) return;
+    metrics.paymentEvent("webhook_dispute");
+    metrics.paymentError("webhook", "dispute");
     logger.error(
       {
         event: "payment.dispute.created",

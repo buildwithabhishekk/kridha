@@ -400,6 +400,7 @@ export const orderService = {
     // 3. Create combined Razorpay advance order
     const rz = getRazorPay();
     let rzOrder;
+    const rzStart = Date.now();
 
     try {
       rzOrder = await rz.orders.create({
@@ -407,7 +408,11 @@ export const orderService = {
         currency: "INR",
         receipt: result.order.id,
       });
+      metrics.paymentDuration("create_order", Date.now() - rzStart);
     } catch (err) {
+      metrics.paymentDuration("create_order", Date.now() - rzStart);
+      metrics.paymentError("create_order", "razorpay_api");
+      metrics.paymentEvent("create_order_failed");
       logger.error(
         { err, orderId: result.order.id },
         "Razorpay order creation failed — rolling back stock",
@@ -434,11 +439,14 @@ export const orderService = {
             }),
           ),
         ])
-        .catch((rollbackErr) =>
+        .catch((rollbackErr) => {
+          metrics.paymentError("rollback", "rollback_failed");
+          metrics.dbError("transaction", "rollback_failed");
           logger.error(
             { rollbackErr, orderId: result.order.id },
             "Stock rollback also failed — manual intervention needed",
-          ),
+          );
+        },
         );
 
       await Promise.all(

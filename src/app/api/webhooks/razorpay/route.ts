@@ -32,6 +32,7 @@ export const POST = withLogger(async (req: NextRequest) => {
     // Step 1: Length-safe constant-time HMAC-SHA256 verification
     if (!verifyWebhookSignature(rawBody, signature)) {
       metrics.paymentEvent("webhook_signature_invalid");
+      metrics.paymentError("webhook", "invalid_signature");
       logger.warn(
         { event: "webhook.signature_invalid" },
         "Rejected Razorpay webhook with invalid or missing signature",
@@ -91,6 +92,7 @@ export const POST = withLogger(async (req: NextRequest) => {
         );
         return NextResponse.json({ received: true }, { status: 200 });
       }
+      metrics.dbError("query", "connection");
       throw err;
     }
 
@@ -144,6 +146,7 @@ export const POST = withLogger(async (req: NextRequest) => {
           );
       }
     } catch (err) {
+      metrics.paymentError("webhook", "handler_failed");
       logger.error(
         { err, event, idempotencyKey: extracted.key },
         "Webhook handler failed — logged and acknowledged with 200",
