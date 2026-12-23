@@ -20,6 +20,9 @@ export type MetricLabels = Record<string, string>;
 // Standard HTTP latency buckets in milliseconds (Prometheus & OTLP explicit bounds).
 const HTTP_DURATION_BUCKETS_MS = [10, 25, 50, 100, 250, 500, 1000, 2500, 5000];
 
+// Payment gateway latency buckets in milliseconds.
+const PAYMENT_DURATION_BUCKETS_MS = [50, 100, 250, 500, 1000, 2500, 5000, 10000];
+
 interface CounterDef {
   name: string;
   help: string;
@@ -43,12 +46,20 @@ interface HistogramDef {
   delta: Map<string, HistogramObservation>;
 }
 
-const SERVICE_NAME = process.env.OTEL_SERVICE_NAME ?? "kridha-api";
-const DEPLOY_ENV =
+interface GaugeDef {
+  name: string;
+  help: string;
+  current: Map<string, { labels: MetricLabels; value: number }>;
+  pending: Map<string, { labels: MetricLabels; value: number }>;
+}
+
+const getServiceName = () => process.env.OTEL_SERVICE_NAME ?? "kridha-api";
+const getDeployEnv = () =>
   process.env.VERCEL_ENV ?? process.env.NODE_ENV ?? "development";
 
 const counters = new Map<string, CounterDef>();
 const histograms = new Map<string, HistogramDef>();
+const gauges = new Map<string, GaugeDef>();
 let lastFlushTimeNs = BigInt(Date.now()) * BigInt(1_000_000);
 
 /**
@@ -189,6 +200,23 @@ function observeHistogram(
   updateMap(def.delta);
 }
 
+function setGauge(
+  name: string,
+  help: string,
+  labels: MetricLabels,
+  value: number,
+): void {
+  let def = gauges.get(name);
+  if (!def) {
+    def = { name, help, current: new Map(), pending: new Map() };
+    gauges.set(name, def);
+  }
+  const key = labelKey(labels);
+  const entry = { labels: { ...labels }, value };
+  def.current.set(key, entry);
+  def.pending.set(key, entry);
+}
+
 // ── Domain & HTTP Instrumentation API ─────────────────────────────────────────
 
 export const metrics = {
@@ -260,10 +288,96 @@ export const metrics = {
     );
   },
 
+  /** Records bounded-label payment gateway / webhook / verification errors. */
+  paymentError(
+    operation:
+      | "create_order"
+      | "verify_checkout"
+      | "webhook"
+      | "create_link"
+      | "rollback",
+    reason:
+      | "razorpay_api"
+      | "invalid_signature"
+      | "amount_mismatch"
+      | "rollback_failed"
+      | "dispute"
+      | "payment_failed"
+      | "refund_failed"
+      | "handler_failed",
+  ): void {
+    incCounter(
+      "kridha_payment_errors_total",
+      "Total Razorpay payment, verification, webhook, and rollback errors",
+      { operation, reason },
+    );
+  },
+
+  /** Records outbound Razorpay API latency distribution in milliseconds. */
+  paymentDuration(
+    operation: "create_order" | "verify_checkout" | "create_link",
+    durationMs: number,
+  ): void {
+    observeHistogram(
+      "kridha_payment_duration_ms",
+      "Outbound Razorpay API call latency in milliseconds",
+      "ms",
+      PAYMENT_DURATION_BUCKETS_MS,
+      { operation },
+      Math.max(0, durationMs),
+    );
+  },
+
+  /** Records bounded-label PostgreSQL / Prisma infrastructure errors. */
+  dbError(
+    operation: "query" | "transaction" | "health",
+    code:
+      | "connection"
+      | "timeout"
+      | "lock_conflict"
+      | "pool_exhausted"
+      | "rollback_failed"
+      | "unknown",
+  ): void {
+    incCounter(
+      "kridha_db_errors_total",
+      "Total PostgreSQL and Prisma database errors",
+      { operation, code },
+    );
+  },
+
+  /** Records fail-open Redis cache and rate-limiter errors. */
+  redisError(
+    operation:
+      | "cache_get"
+      | "cache_set"
+      | "cache_del"
+      | "cache_lock"
+      | "ratelimit"
+      | "health",
+  ): void {
+    incCounter(
+      "kridha_redis_errors_total",
+      "Total Redis cache, lock, rate-limit, and health probe errors",
+      { operation },
+    );
+  },
+
+  /** Records live dependency availability gauge (1 = up, 0 = down). */
+  dependencyUp(dependency: "postgres" | "redis", up: boolean): void {
+    setGauge(
+      "kridha_health_dependency_up",
+      "Dependency health probe status (1=up, 0=down)",
+      { dependency },
+      up ? 1 : 0,
+    );
+  },
+
   /** Clears all in-memory metrics (used in unit tests). */
   reset(): void {
     counters.clear();
     histograms.clear();
+    gauges.clear();
     lastFlushTimeNs = BigInt(Date.now()) * BigInt(1_000_000);
   },
 };
@@ -329,6 +443,14 @@ export function formatPrometheusText(): string {
     }
   }
 
+  for (const def of gauges.values()) {
+    lines.push(`# HELP ${def.name} ${def.help}`);
+    lines.push(`# TYPE ${def.name} gauge`);
+    for (const item of def.current.values()) {
+      lines.push(`${def.name}${formatPromLabels(item.labels)} ${item.value}`);
+    }
+  }
+
   return lines.join("\n") + (lines.length ? "\n" : "");
 }
 
@@ -349,7 +471,11 @@ function toOtlpAttributes(labels: MetricLabels) {
  * Returns `null` when no new observations exist since the previous flush.
  */
 export function drainOtlpMetricsPayload(): Record<string, unknown> | null {
-  const nowNs = BigInt(Date.now()) * BigInt(1_000_000);
+  const rawNowNs = BigInt(Date.now()) * BigInt(1_000_000);
+  const nowNs =
+    rawNowNs > lastFlushTimeNs
+      ? rawNowNs
+      : lastFlushTimeNs + BigInt(1_000_000);
   const startTimeUnixNano = lastFlushTimeNs.toString();
   const timeUnixNano = nowNs.toString();
 
@@ -401,6 +527,23 @@ export function drainOtlpMetricsPayload(): Record<string, unknown> | null {
     });
   }
 
+  for (const def of gauges.values()) {
+    if (def.pending.size === 0) continue;
+    const dataPoints = [...def.pending.values()].map((entry) => ({
+      attributes: toOtlpAttributes(entry.labels),
+      timeUnixNano,
+      asDouble: entry.value,
+    }));
+    def.pending.clear();
+
+    otlpMetrics.push({
+      name: def.name,
+      description: def.help,
+      unit: "1",
+      gauge: { dataPoints },
+    });
+  }
+
   if (otlpMetrics.length === 0) return null;
   lastFlushTimeNs = nowNs;
 
@@ -409,10 +552,11 @@ export function drainOtlpMetricsPayload(): Record<string, unknown> | null {
       {
         resource: {
           attributes: [
-            { key: "service.name", value: { stringValue: SERVICE_NAME } },
+            { key: "service.name", value: { stringValue: getServiceName() } },
+            { key: "service.namespace", value: { stringValue: "kridha" } },
             {
               key: "deployment.environment",
-              value: { stringValue: DEPLOY_ENV },
+              value: { stringValue: getDeployEnv() },
             },
           ],
         },
@@ -485,13 +629,18 @@ export async function flushMetricsOtlp(): Promise<void> {
     });
 
     if (!res.ok) {
-      logger.debug(
-        { status: res.status, event: "observability.otlp_metrics_rejected" },
+      const detail = await res.text().catch(() => "");
+      logger.warn(
+        {
+          status: res.status,
+          detail: detail.slice(0, 200),
+          event: "observability.otlp_metrics_rejected",
+        },
         "OTLP metrics push returned non-2xx",
       );
     }
   } catch (err) {
-    logger.debug(
+    logger.warn(
       { err, event: "observability.otlp_metrics_failed" },
       "OTLP metrics push failed (fail-open)",
     );
