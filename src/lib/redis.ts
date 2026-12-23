@@ -5,6 +5,7 @@
 import { Redis as UpstashRedis } from "@upstash/redis";
 import { createClient, type RedisClientType } from "redis";
 import { logger } from "./logger";
+import { metrics } from "./metrics";
 
 // ── Connection ─────────────────────────────────────────────────────────────
 
@@ -131,6 +132,7 @@ export async function cacheGet<T>(key: string): Promise<T | null> {
     }
     return null;
   } catch (err) {
+    metrics.redisError("cache_get");
     logger.warn({ err, key }, "cache get failed — falling through to DB");
     return null;
   }
@@ -151,6 +153,7 @@ export async function cacheSet(
       return;
     }
   } catch (err) {
+    metrics.redisError("cache_set");
     logger.warn({ err, key }, "cache set failed — DB is source of truth");
   }
 }
@@ -167,6 +170,7 @@ export async function cacheDel(...keys: string[]): Promise<void> {
       return;
     }
   } catch (err) {
+    metrics.redisError("cache_del");
     logger.warn({ err, keys }, "cache del failed");
   }
 }
@@ -195,6 +199,7 @@ export async function cacheDelPattern(pattern: string): Promise<void> {
       return;
     }
   } catch (err) {
+    metrics.redisError("cache_del");
     logger.warn({ err, pattern }, "cache pattern del failed");
   }
 }
@@ -219,11 +224,20 @@ export async function withCache<T>(
   const lockToken = Math.random().toString(36).slice(2);
   const client = upstash;
 
-  const lockAcquired = client
-    ? await client.set(lockKey, lockToken, { nx: true, ex: 5 })
-    : true; // no Redis → no lock, fall through
+  let lockAcquired = true;
+  let lockErrored = false;
+  if (client) {
+    try {
+      lockAcquired = Boolean(await client.set(lockKey, lockToken, { nx: true, ex: 5 }));
+    } catch (err) {
+      lockErrored = true;
+      lockAcquired = false;
+      metrics.redisError("cache_lock");
+      logger.warn({ err, key }, "cache lock failed — falling through to DB");
+    }
+  }
 
-  if (!lockAcquired) {
+  if (!lockAcquired && !lockErrored) {
     // Another instance is computing this key — wait 60ms and try cache again
     await new Promise((r) => setTimeout(r, 60));
     const retried = await cacheGet<T | typeof CACHE_NULL_SENTINEL>(key);
@@ -241,8 +255,13 @@ export async function withCache<T>(
   } finally {
     // Release lock only if we still own it (Lua would be safer; acceptable here)
     if (client && lockAcquired) {
-      const current = await client.get(lockKey);
-      if (current === lockToken) await client.del(lockKey);
+      try {
+        const current = await client.get(lockKey);
+        if (current === lockToken) await client.del(lockKey);
+      } catch (err) {
+        metrics.redisError("cache_lock");
+        logger.warn({ err, key }, "cache lock release failed");
+      }
     }
   }
 }

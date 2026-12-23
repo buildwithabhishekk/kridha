@@ -207,6 +207,7 @@ export async function proxy(req: NextRequest) {
           return rateLimited(remaining);
         }
       } catch (err) {
+        metrics.redisError("ratelimit");
         logger.error({ err }, "Admin rate limiter failed — fail open");
       }
       return NextResponse.next();
@@ -256,6 +257,7 @@ export async function proxy(req: NextRequest) {
         return rateLimited(remaining);
       }
     } catch (err) {
+      metrics.redisError("ratelimit");
       logger.error(
         { err, path: pathname },
         "Rate limiter layer 1 failed — fail open",
@@ -294,6 +296,7 @@ export async function proxy(req: NextRequest) {
         }
       }
     } catch (err) {
+      metrics.redisError("ratelimit");
       logger.error({ err }, "Rate limiter layer 2 failed — fail open");
     }
   }
@@ -316,6 +319,7 @@ export async function proxy(req: NextRequest) {
         return rateLimited(0);
       }
     } catch (err) {
+      metrics.redisError("ratelimit");
       logger.error({ err }, "Rate limiter layer 3 failed — fail open");
     }
   }
