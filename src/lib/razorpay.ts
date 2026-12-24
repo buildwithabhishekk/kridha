@@ -1,27 +1,93 @@
 /**
- * Razorpay SDK singleton and cryptographic verification helpers.
- *
- * Security invariants:
- * - All HMAC-SHA256 comparisons check byte lengths BEFORE calling `crypto.timingSafeEqual`
- *   so missing or malformed headers never crash the handler with `RangeError`.
- * - Supports both webhook payload verification (`RAZORPAY_WEBHOOK_SECRET`) and
- *   client checkout callback verification (`RAZORPAY_KEY_SECRET`).
+ * Razorpay SDK singleton and cryptographic verification helpers,
+ * wrapped with TTL-based chaos injection and rolling payment telemetry.
  */
 
 import crypto from "crypto";
 import Razorpay from "razorpay";
+import { createChaosError, getChaosRule, sleep } from "./chaos";
+import { recordTelemetry } from "./telemetry";
 
 let _instance: Razorpay | null = null;
+
+async function withPaymentChaos<T>(
+  isHealthProbe: boolean,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const rule = await getChaosRule("payments");
+  const applies = Boolean(rule && (isHealthProbe || rule.scope === "all"));
+  const start = Date.now();
+
+  try {
+    if (applies && rule?.mode === "down") {
+      throw createChaosError(
+        "CHAOS_PAYMENTS_DOWN: Razorpay gateway unavailable",
+        { statusCode: 502 },
+      );
+    }
+    if (applies && !isHealthProbe && rule?.mode === "error_spike") {
+      throw createChaosError(
+        "CHAOS_PAYMENTS_ERROR_SPIKE: Razorpay gateway error",
+        { statusCode: 502 },
+      );
+    }
+    if (applies && rule?.mode === "latency" && rule.delayMs) {
+      await sleep(rule.delayMs);
+    }
+    const result = await fn();
+    if (Date.now() - start > 2500) {
+      void recordTelemetry("payment_slow");
+    }
+    return result;
+  } catch (err) {
+    void recordTelemetry("payment_errors");
+    throw err;
+  }
+}
+
+function wrapAsyncMethod<TArgs extends unknown[], TResult>(
+  target: object,
+  methodName: string,
+  isHealthProbe: boolean,
+): void {
+  const record = target as Record<string, unknown>;
+  const raw = record[methodName];
+  if (typeof raw !== "function") return;
+
+  const orig = (raw as (...args: TArgs) => Promise<TResult>).bind(target);
+  record[methodName] = (...args: TArgs): Promise<TResult> =>
+    withPaymentChaos(isHealthProbe, () => orig(...args));
+}
+
+function wrapRazorpayInstance(client: Razorpay): Razorpay {
+  if (client.orders) {
+    wrapAsyncMethod(client.orders, "create", false);
+    wrapAsyncMethod(client.orders, "fetch", false);
+    wrapAsyncMethod(client.orders, "all", true);
+  }
+
+  if (client.payments) {
+    wrapAsyncMethod(client.payments, "fetch", false);
+  }
+
+  if (client.paymentLink) {
+    wrapAsyncMethod(client.paymentLink, "create", false);
+  }
+
+  return client;
+}
 
 /**
  * Returns the warm-invocation singleton Razorpay SDK client.
  */
 export function getRazorPay(): Razorpay {
   if (!_instance) {
-    _instance = new Razorpay({
-      key_id: process.env.RAZORPAY_KEY_ID!,
-      key_secret: process.env.RAZORPAY_KEY_SECRET!,
-    });
+    _instance = wrapRazorpayInstance(
+      new Razorpay({
+        key_id: process.env.RAZORPAY_KEY_ID!,
+        key_secret: process.env.RAZORPAY_KEY_SECRET!,
+      }),
+    );
   }
   return _instance;
 }
@@ -75,13 +141,6 @@ export function verifyCheckoutSignature(
 
 /**
  * Extracts a deterministic, non-colliding idempotency key for any Razorpay webhook event.
- *
- * Key rules:
- * - `payment.captured`: returns raw `payment.entity.id` (preserves compatibility with existing
- *   `WebhookLog.razorpayPaymentId` queries and tests).
- * - All other events (`payment.failed`, `payment_link.paid`, `payment_link.expired`,
- *   `refund.*`, `payment.dispute.*`): namespaces as `<event>:<entityId>` so multiple lifecycle
- *   events referencing the same payment/link/refund ID never collide or get silently dropped.
  */
 export function extractWebhookIdempotencyKey(
   event: string,
@@ -118,7 +177,10 @@ export function extractWebhookIdempotencyKey(
   if (event === "payment_link.paid") {
     const id = paymentEntityId ?? paymentLinkEntityId;
     if (!id) return null;
-    return { key: `payment_link.paid:${id}`, paymentId: paymentEntityId ?? `pl_${id}` };
+    return {
+      key: `payment_link.paid:${id}`,
+      paymentId: paymentEntityId ?? `pl_${id}`,
+    };
   }
 
   if (event === "payment_link.expired" && paymentLinkEntityId) {
@@ -144,7 +206,6 @@ export function extractWebhookIdempotencyKey(
     return { key: `${event}:${disputeEntityId}`, paymentId: paymentEntityId };
   }
 
-  // Fallback for other structured events carrying a payment or link ID
   const fallbackId =
     paymentEntityId ?? paymentLinkEntityId ?? refundEntityId ?? disputeEntityId;
   if (!fallbackId) return null;

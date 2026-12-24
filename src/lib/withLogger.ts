@@ -14,6 +14,8 @@ import { randomUUID } from "crypto";
 import { trace } from "@opentelemetry/api";
 import { logger } from "./logger";
 import { flushMetricsOtlp, metrics } from "./metrics";
+import { getChaosRule, sleep } from "./chaos";
+import { recordTelemetry } from "./telemetry";
 
 type StaticRouteHandler = (req: NextRequest) => Promise<NextResponse>;
 type DynamicRouteHandler<TParams extends Record<string, string>> = (
@@ -24,9 +26,10 @@ type DynamicRouteHandler<TParams extends Record<string, string>> = (
 /**
  * Safely schedules an OTLP metrics flush via Next.js `after()` (falls back cleanly outside Next runtime).
  */
-function scheduleMetricsFlush(): void {
+function scheduleAfterWork(extraWork?: () => Promise<void>): void {
   try {
     after(async () => {
+      if (extraWork) await extraWork();
       await flushMetricsOtlp();
     });
   } catch {
@@ -50,6 +53,7 @@ export function withLogger(
     const start = Date.now();
     const requestId = req.headers.get("x-request-id") ?? randomUUID();
     const log = logger.child({ requestId, action });
+    const isInternalRoute = req.nextUrl.pathname.startsWith("/api/internal/");
 
     const span = trace.getActiveSpan();
     if (span) {
@@ -58,11 +62,54 @@ export function withLogger(
     }
 
     try {
+      if (!isInternalRoute) {
+        const apiChaos = await getChaosRule("api");
+        if (apiChaos && apiChaos.scope === "all") {
+          if (apiChaos.mode === "down") {
+            const ms = Date.now() - start;
+            metrics.httpError("SERVICE_UNAVAILABLE", 503);
+            metrics.httpRequest(req.method, req.nextUrl.pathname, 503, ms);
+            scheduleAfterWork(async () => {
+              await recordTelemetry("api_5xx");
+            });
+            log.warn(
+              {
+                method: req.method,
+                path: req.nextUrl.pathname,
+                status: 503,
+                ms,
+                event: "chaos.api_down",
+              },
+              "API chaos down injected",
+            );
+            const chaosRes = NextResponse.json(
+              {
+                success: false,
+                code: "SERVICE_UNAVAILABLE",
+                message: "Service temporarily unavailable.",
+              },
+              { status: 503 },
+            );
+            chaosRes.headers.set("x-request-id", requestId);
+            return chaosRes;
+          }
+          if (apiChaos.mode === "latency" && apiChaos.delayMs) {
+            await sleep(apiChaos.delayMs);
+          }
+        }
+      }
+
       const res = await handler(req, ctx);
       const ms = Date.now() - start;
 
       metrics.httpRequest(req.method, req.nextUrl.pathname, res.status, ms);
-      scheduleMetricsFlush();
+      scheduleAfterWork(
+        !isInternalRoute && ms > 2000
+          ? async () => {
+              await recordTelemetry("api_slow");
+            }
+          : undefined,
+      );
 
       log.info(
         {
@@ -79,7 +126,12 @@ export function withLogger(
     } catch (err) {
       const ms = Date.now() - start;
       metrics.httpRequest(req.method, req.nextUrl.pathname, 500, ms);
-      scheduleMetricsFlush();
+      scheduleAfterWork(async () => {
+        await recordTelemetry("api_5xx");
+        if (!isInternalRoute && ms > 2000) {
+          await recordTelemetry("api_slow");
+        }
+      });
 
       log.error(
         {

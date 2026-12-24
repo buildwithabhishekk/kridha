@@ -24,9 +24,10 @@ export const onRequestError: Instrumentation.onRequestError = async (
   request,
   context,
 ) => {
-  const [{ logger }, { metrics, flushMetricsOtlp }] = await Promise.all([
+  const [{ logger }, { metrics, flushMetricsOtlp }, { recordTelemetry }] = await Promise.all([
     import("@/lib/logger"),
     import("@/lib/metrics"),
+    import("@/lib/telemetry"),
   ]);
 
   const message = err instanceof Error ? err.message : String(err);
@@ -36,6 +37,12 @@ export const onRequestError: Instrumentation.onRequestError = async (
       : undefined;
 
   metrics.httpError("UNHANDLED_SERVER_ERROR", 500);
+  try {
+    await recordTelemetry("api_5xx");
+  } catch {
+    // Fail-open
+  }
+
   logger.error(
     {
       event: "server.request_error",

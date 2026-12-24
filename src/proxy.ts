@@ -17,6 +17,7 @@ import crypto from "crypto";
 import { logger } from "@/lib/logger";
 import { limiters } from "@/lib/rateLimiter";
 import { metrics } from "@/lib/metrics";
+import { recordTelemetry } from "@/lib/telemetry";
 
 // Claims embedded in `kridha_access` JWT.
 interface JwtPayload {
@@ -189,6 +190,11 @@ export async function proxy(req: NextRequest) {
     return NextResponse.next();
   }
 
+  // 1b. Internal operational routes — enforce own constant-time Bearer auth, skip user/admin/IP limiters
+  if (pathname === "/api/internal/health" || pathname === "/api/internal/chaos") {
+    return NextResponse.next();
+  }
+
   const ip = getClientIp(req);
 
   // 2. Admin API routes — completely isolated auth & rate-limit surface
@@ -208,6 +214,7 @@ export async function proxy(req: NextRequest) {
         }
       } catch (err) {
         metrics.redisError("ratelimit");
+        void recordTelemetry("redis_errors");
         logger.error({ err }, "Admin rate limiter failed — fail open");
       }
       return NextResponse.next();
@@ -258,6 +265,7 @@ export async function proxy(req: NextRequest) {
       }
     } catch (err) {
       metrics.redisError("ratelimit");
+      void recordTelemetry("redis_errors");
       logger.error(
         { err, path: pathname },
         "Rate limiter layer 1 failed — fail open",
@@ -297,6 +305,7 @@ export async function proxy(req: NextRequest) {
       }
     } catch (err) {
       metrics.redisError("ratelimit");
+      void recordTelemetry("redis_errors");
       logger.error({ err }, "Rate limiter layer 2 failed — fail open");
     }
   }
@@ -320,6 +329,7 @@ export async function proxy(req: NextRequest) {
       }
     } catch (err) {
       metrics.redisError("ratelimit");
+      void recordTelemetry("redis_errors");
       logger.error({ err }, "Rate limiter layer 3 failed — fail open");
     }
   }

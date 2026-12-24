@@ -18,6 +18,7 @@ import { SpanStatusCode, trace } from "@opentelemetry/api";
 import { AppError } from "./errors";
 import { logger } from "./logger";
 import { metrics } from "./metrics";
+import { recordTelemetry } from "./telemetry";
 
 function classifyDbError(err: unknown): {
   operation: "query" | "transaction";
@@ -109,6 +110,7 @@ export function handleError(err: unknown): NextResponse {
     metrics.httpError(err.code, err.statusCode);
     if (err.statusCode >= 500) {
       markSpanError(err, err.code);
+      void recordTelemetry("api_5xx");
       logger.error({ code: err.code, err }, "AppError 5xx — unexpected");
     }
     return NextResponse.json(
@@ -139,8 +141,10 @@ export function handleError(err: unknown): NextResponse {
   if (dbErr) {
     metrics.dbError(dbErr.operation, dbErr.code);
     metrics.httpError(dbErr.appCode, dbErr.status);
+    void recordTelemetry("db_errors");
     if (dbErr.status >= 500) {
       markSpanError(err, dbErr.appCode);
+      void recordTelemetry("api_5xx");
     }
     logger.error(
       { err, dbErrorCode: dbErr.code, event: "db.error" },
@@ -153,6 +157,7 @@ export function handleError(err: unknown): NextResponse {
   }
 
   metrics.httpError("INTERNAL_ERROR", 500);
+  void recordTelemetry("api_5xx");
   markSpanError(err, "INTERNAL_ERROR");
   logger.error({ err }, "Unhandled error in route handler");
 

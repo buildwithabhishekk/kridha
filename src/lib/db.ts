@@ -14,6 +14,13 @@
 import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import pg from "pg";
+import {
+  createChaosError,
+  getChaosRule,
+  isChaosError,
+  sleep,
+} from "./chaos";
+import { recordTelemetry } from "./telemetry";
 
 const globalForPrisma = globalThis as unknown as {
   prisma?: PrismaClient;
@@ -58,12 +65,51 @@ globalForPrisma.pgPool = pgPool;
 
 const adapter = new PrismaPg(pgPool);
 
-export const prisma =
-  globalForPrisma.prisma ??
-  new PrismaClient({
+async function executeWithDbChaosAndTiming<T>(fn: () => Promise<T>): Promise<T> {
+  const rule = await getChaosRule("db");
+  if (rule && rule.scope === "all" && rule.mode === "down") {
+    throw createChaosError("CHAOS_DB_DOWN: Can't reach database server", {
+      code: "P1001",
+    });
+  }
+
+  const start = Date.now();
+  try {
+    if (rule && rule.scope === "all" && rule.mode === "latency" && rule.delayMs) {
+      await sleep(rule.delayMs);
+    }
+    return await fn();
+  } finally {
+    if (Date.now() - start > 500) {
+      void recordTelemetry("db_slow");
+    }
+  }
+}
+
+function createPrismaClient(): PrismaClient {
+  const base = new PrismaClient({
     adapter,
     log: isProd ? ["error"] : ["warn", "error"],
   });
+
+  return base.$extends({
+    query: {
+      $allModels: {
+        async $allOperations({ args, query }) {
+          return executeWithDbChaosAndTiming(() => query(args));
+        },
+      },
+      async $queryRaw({ args, query }) {
+        return executeWithDbChaosAndTiming(() => query(args));
+      },
+      async $queryRawUnsafe({ args, query }) {
+        return executeWithDbChaosAndTiming(() => query(args));
+      },
+    },
+  }) as unknown as PrismaClient;
+}
+
+export const prisma = globalForPrisma.prisma ?? createPrismaClient();
 
 globalForPrisma.prisma = prisma;
 
@@ -80,6 +126,8 @@ export async function withRetry<T>(
     try {
       return await fn();
     } catch (err) {
+      if (isChaosError(err)) throw err;
+
       const isTransient =
         err instanceof Error &&
         (err.message.includes("Can't reach database") ||

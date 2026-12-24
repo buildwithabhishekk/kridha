@@ -6,6 +6,8 @@ import { Redis as UpstashRedis } from "@upstash/redis";
 import { createClient, type RedisClientType } from "redis";
 import { logger } from "./logger";
 import { metrics } from "./metrics";
+import { createChaosError, getChaosRule, sleep } from "./chaos";
+import { recordTelemetry } from "./telemetry";
 
 // ── Connection ─────────────────────────────────────────────────────────────
 
@@ -47,8 +49,99 @@ if (isLocal && !isUpstash && !isBuildPhase) {
   });
 }
 
+// ── Raw un-chaosed Redis helpers (for chaos.ts & telemetry.ts — zero recursion) ─
+
+function normalizeRawValue(val: unknown): string | null {
+  if (val === null || val === undefined) return null;
+  return typeof val === "string" ? val : JSON.stringify(val);
+}
+
+export async function rawRedisGet(key: string): Promise<string | null> {
+  if (upstash) {
+    const val = await upstash.get<unknown>(key);
+    return normalizeRawValue(val);
+  }
+  if (_localRedis?.isReady) {
+    return await _localRedis.get(key);
+  }
+  return null;
+}
+
+export async function rawRedisSetEx(
+  key: string,
+  value: string,
+  ttlSeconds: number,
+): Promise<void> {
+  if (upstash) {
+    await upstash.set(key, value, { ex: ttlSeconds });
+    return;
+  }
+  if (_localRedis?.isReady) {
+    await _localRedis.setEx(key, ttlSeconds, value);
+  }
+}
+
+export async function rawRedisDel(...keys: string[]): Promise<void> {
+  if (!keys.length) return;
+  if (upstash) {
+    await upstash.del(...keys);
+    return;
+  }
+  if (_localRedis?.isReady) {
+    await _localRedis.del(keys);
+  }
+}
+
+export async function rawRedisIncrByEx(
+  key: string,
+  amount: number,
+  ttlSeconds: number,
+): Promise<number> {
+  if (upstash) {
+    const pipe = upstash.pipeline();
+    pipe.incrby(key, amount);
+    pipe.expire(key, ttlSeconds);
+    const results = await pipe.exec<[number, number]>();
+    return Number(results?.[0] ?? 0);
+  }
+  if (_localRedis?.isReady) {
+    const val = await _localRedis.incrBy(key, amount);
+    await _localRedis.expire(key, ttlSeconds);
+    return Number(val);
+  }
+  return 0;
+}
+
+export async function rawRedisMGet(
+  keys: string[],
+): Promise<Array<string | null>> {
+  if (!keys.length) return [];
+  if (upstash) {
+    const vals = await upstash.mget<unknown[]>(...keys);
+    return keys.map((_, idx) => normalizeRawValue(vals?.[idx]));
+  }
+  if (_localRedis?.isReady) {
+    const vals = await _localRedis.mGet(keys);
+    return keys.map((_, idx) => vals?.[idx] ?? null);
+  }
+  return keys.map(() => null);
+}
+
+async function applyRedisChaos(isHealthProbe: boolean): Promise<void> {
+  const rule = await getChaosRule("redis");
+  if (!rule) return;
+  if (!isHealthProbe && rule.scope !== "all") return;
+  if (rule.mode === "down") {
+    throw createChaosError("CHAOS_REDIS_DOWN: ECONNREFUSED");
+  }
+  if (rule.mode === "latency" && rule.delayMs) {
+    await sleep(rule.delayMs);
+  }
+}
+
 // Unified ping for health endpoint
 export async function redisPing(): Promise<string> {
+  await applyRedisChaos(true);
   if (upstash) {
     await upstash.ping();
     return "PONG";
@@ -124,6 +217,7 @@ const CACHE_NULL_SENTINEL = "__KRIDHA_NULL__";
 
 export async function cacheGet<T>(key: string): Promise<T | null> {
   try {
+    await applyRedisChaos(false);
     if (upstash) return await upstash.get<T>(key);
     if (_localRedis?.isReady) {
       const raw = await _localRedis.get(key);
@@ -133,6 +227,7 @@ export async function cacheGet<T>(key: string): Promise<T | null> {
     return null;
   } catch (err) {
     metrics.redisError("cache_get");
+    void recordTelemetry("redis_errors");
     logger.warn({ err, key }, "cache get failed — falling through to DB");
     return null;
   }
@@ -144,6 +239,7 @@ export async function cacheSet(
   ttlSeconds: number,
 ): Promise<void> {
   try {
+    await applyRedisChaos(false);
     if (upstash) {
       await upstash.set(key, value, { ex: ttlSeconds });
       return;
@@ -154,6 +250,7 @@ export async function cacheSet(
     }
   } catch (err) {
     metrics.redisError("cache_set");
+    void recordTelemetry("redis_errors");
     logger.warn({ err, key }, "cache set failed — DB is source of truth");
   }
 }
@@ -161,6 +258,7 @@ export async function cacheSet(
 export async function cacheDel(...keys: string[]): Promise<void> {
   if (!keys.length) return;
   try {
+    await applyRedisChaos(false);
     if (upstash) {
       await upstash.del(...keys);
       return;
@@ -171,6 +269,7 @@ export async function cacheDel(...keys: string[]): Promise<void> {
     }
   } catch (err) {
     metrics.redisError("cache_del");
+    void recordTelemetry("redis_errors");
     logger.warn({ err, keys }, "cache del failed");
   }
 }
@@ -180,6 +279,7 @@ export async function cacheDel(...keys: string[]): Promise<void> {
 
 export async function cacheDelPattern(pattern: string): Promise<void> {
   try {
+    await applyRedisChaos(false);
     if (upstash) {
       // Upstash scan — paginate through matching keys
       let cursor = 0;
@@ -200,6 +300,7 @@ export async function cacheDelPattern(pattern: string): Promise<void> {
     }
   } catch (err) {
     metrics.redisError("cache_del");
+    void recordTelemetry("redis_errors");
     logger.warn({ err, pattern }, "cache pattern del failed");
   }
 }
@@ -228,11 +329,13 @@ export async function withCache<T>(
   let lockErrored = false;
   if (client) {
     try {
+      await applyRedisChaos(false);
       lockAcquired = Boolean(await client.set(lockKey, lockToken, { nx: true, ex: 5 }));
     } catch (err) {
       lockErrored = true;
       lockAcquired = false;
       metrics.redisError("cache_lock");
+      void recordTelemetry("redis_errors");
       logger.warn({ err, key }, "cache lock failed — falling through to DB");
     }
   }
@@ -260,6 +363,7 @@ export async function withCache<T>(
         if (current === lockToken) await client.del(lockKey);
       } catch (err) {
         metrics.redisError("cache_lock");
+        void recordTelemetry("redis_errors");
         logger.warn({ err, key }, "cache lock release failed");
       }
     }
