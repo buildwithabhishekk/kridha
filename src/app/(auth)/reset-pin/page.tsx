@@ -94,19 +94,16 @@ export default function ResetPinPage() {
     }
 
     useEffect(() => {
-        if (success) {
-            const timer = setInterval(() => {
-                setCountdown((prev) => {
-                    if (prev === 1) {
-                        router.push('/login');
-                        return 0;
-                    }
-                    return prev - 1;
-                });
-            }, 1000);
-            return () => clearInterval(timer);
+        if (!success) return;
+        if (countdown <= 0) {
+            router.push('/login');
+            return;
         }
-    }, [success, router]);
+        const timer = window.setTimeout(() => {
+            setCountdown((prev) => prev - 1);
+        }, 1000);
+        return () => window.clearTimeout(timer);
+    }, [success, countdown, router]);
 
     return (
         <div className="min-h-screen bg-[var(--color-bg)] flex items-center justify-center px-page-x py-8">

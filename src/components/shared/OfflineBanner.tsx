@@ -1,38 +1,43 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useLangStore } from '@/stores/langStore';
 
 export function OfflineBanner() {
     const { lang } = useLangStore();
-    const [isOffline, setIsOffline] = useState(false);
     const [showBanner, setShowBanner] = useState(false);
+    const timerRef = useRef<number | null>(null);
 
     useEffect(() => {
-        const handleOnline = () => setIsOffline(false);
-        const handleOffline = () => setIsOffline(true);
+        const clearTimer = () => {
+            if (timerRef.current !== null) {
+                window.clearTimeout(timerRef.current);
+                timerRef.current = null;
+            }
+        };
+
+        const handleOnline = () => {
+            clearTimer();
+            setShowBanner(false);
+        };
+
+        const handleOffline = () => {
+            clearTimer();
+            timerRef.current = window.setTimeout(() => setShowBanner(true), 3000);
+        };
 
         window.addEventListener('online', handleOnline);
         window.addEventListener('offline', handleOffline);
 
-        // Set initial state based on navigator.onLine
-        const updateOnlineStatus = () => setIsOffline(!navigator.onLine);
-        updateOnlineStatus();
+        if (!navigator.onLine) {
+            handleOffline();
+        }
 
         return () => {
+            clearTimer();
             window.removeEventListener('online', handleOnline);
             window.removeEventListener('offline', handleOffline);
         };
     }, []);
-
-    useEffect(() => {
-        if (isOffline) {
-            const timer = setTimeout(() => setShowBanner(true), 3000);
-            return () => clearTimeout(timer);
-        } else {
-            const timer = setTimeout(() => setShowBanner(false), 0);
-            return () => clearTimeout(timer);
-        }
-    }, [isOffline]);
 
     if (!showBanner) return null;
 

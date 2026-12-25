@@ -432,9 +432,11 @@ function ProductsCatalogContent() {
   const {
     lat,
     lng,
+    source: geoSource,
     loading: geoLoading,
     error: geoError,
-    retry,
+    requestGps,
+    resetToDefault,
   } = useGeolocation();
 
   const filters = useMemo(
@@ -790,23 +792,43 @@ function ProductsCatalogContent() {
                 <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
                 {hi ? "लोकेशन खोजी जा रही है..." : "Detecting location..."}
               </span>
-            ) : geoError ? (
-              <button
-                type="button"
-                onClick={retry}
-                className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400 hover:underline font-medium"
-              >
-                <MapPin className="w-3.5 h-3.5 flex-shrink-0" />
-                {hi
-                  ? `गोरखपुर एरिया (${filters.radius} किमी) — GPS फिर से देखें`
-                  : `Gorakhpur (${filters.radius} km) — Retry GPS`}
-              </button>
+            ) : geoSource === "gps" ? (
+              <span className="inline-flex items-center gap-2 text-emerald-700 dark:text-emerald-400 font-medium">
+                <span className="inline-flex items-center gap-1">
+                  <MapPin className="w-3.5 h-3.5 flex-shrink-0" />
+                  {hi
+                    ? `आपकी लोकेशन (${filters.radius} किमी)`
+                    : `Near you (${filters.radius} km)`}
+                </span>
+                <button
+                  type="button"
+                  onClick={resetToDefault}
+                  className="text-amber-700 dark:text-amber-400 hover:underline"
+                >
+                  {hi ? "· गोरखपुर देखें" : "· Switch to Gorakhpur"}
+                </button>
+              </span>
             ) : (
-              <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
-                <MapPin className="w-3.5 h-3.5 flex-shrink-0" />
-                {hi
-                  ? `${filters.radius} किमी के भीतर सप्लायर`
-                  : `Within ${filters.radius} km`}
+              <span className="inline-flex items-center gap-2 font-medium">
+                <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
+                  <MapPin className="w-3.5 h-3.5 flex-shrink-0" />
+                  {hi
+                    ? `गोरखपुर, यूपी (${filters.radius} किमी)`
+                    : `Gorakhpur, UP (${filters.radius} km)`}
+                </span>
+                <button
+                  type="button"
+                  onClick={requestGps}
+                  className="text-amber-700 dark:text-amber-400 hover:underline"
+                >
+                  {geoError
+                    ? hi
+                      ? "· GPS फिर से देखें"
+                      : "· Retry GPS"
+                    : hi
+                      ? "· मेरी GPS लोकेशन"
+                      : "· Use my GPS"}
+                </button>
               </span>
             )}
           </div>
@@ -888,19 +910,34 @@ function ProductsCatalogContent() {
               {hi ? "कोई सामान नहीं मिला" : "No matching products"}
             </p>
             <p className="text-sm text-muted-DEFAULT dark:text-muted-dark max-w-sm">
-              {hi
-                ? "दूरी सीमा बढ़ाएं या चुने गए फ़िल्टर हटाकर दोबारा खोजें।"
-                : "Try widening your distance radius or clearing active filters."}
+              {geoSource === "gps"
+                ? hi
+                  ? `आपकी GPS लोकेशन के ${filters.radius} किमी के भीतर अभी कोई सप्लायर नहीं है। Kridha अभी गोरखपुर, यूपी में लाइव है।`
+                  : `No verified wholesalers found within ${filters.radius} km of your GPS location yet. Kridha is currently live in Gorakhpur, UP.`
+                : hi
+                  ? "दूरी सीमा बढ़ाएं या चुने गए फ़िल्टर हटाकर दोबारा खोजें।"
+                  : "Try widening your distance radius or clearing active filters."}
             </p>
-            {(activeChips.length > 0 || filters.q) && (
-              <button
-                type="button"
-                onClick={resetAll}
-                className="mt-1 px-5 py-2.5 rounded-lg bg-kridha-primary text-white text-sm font-semibold hover:bg-kridha-primary-hover transition-colors"
-              >
-                {hi ? "सभी फ़िल्टर रीसेट करें" : "Reset all filters"}
-              </button>
-            )}
+            <div className="flex flex-wrap items-center justify-center gap-2 mt-1">
+              {geoSource === "gps" && (
+                <button
+                  type="button"
+                  onClick={resetToDefault}
+                  className="px-5 py-2.5 rounded-lg bg-kridha-primary text-white text-sm font-semibold hover:bg-kridha-primary-hover transition-colors"
+                >
+                  {hi ? "गोरखपुर मार्केटप्लेस देखें" : "Browse Gorakhpur Marketplace"}
+                </button>
+              )}
+              {(activeChips.length > 0 || filters.q) && (
+                <button
+                  type="button"
+                  onClick={resetAll}
+                  className="px-5 py-2.5 rounded-lg bg-kridha-primary text-white text-sm font-semibold hover:bg-kridha-primary-hover transition-colors"
+                >
+                  {hi ? "सभी फ़िल्टर रीसेट करें" : "Reset all filters"}
+                </button>
+              )}
+            </div>
           </div>
         )}
 

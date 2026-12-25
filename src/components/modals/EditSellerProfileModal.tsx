@@ -2,7 +2,7 @@
 
 import * as Dialog from "@radix-ui/react-dialog";
 import { useForm } from "react-hook-form";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 interface Form {
     storeName: string;
@@ -25,17 +25,12 @@ export default function EditSellerProfileModal({
     profile,
     onSave,
 }: Props) {
-    const { register, handleSubmit, reset } = useForm<Form>({
-        defaultValues: profile,
+    const { register, handleSubmit } = useForm<Form>({
+        values: profile,
     });
 
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
-
-    // ✅ FIX: sync form with new profile
-    useEffect(() => {
-        reset(profile);
-    }, [profile, reset]);
 
     async function submit(data: Form) {
         try {

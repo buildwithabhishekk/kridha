@@ -1,90 +1,101 @@
 /**
- * Browser geolocation hook with automatic Gorakhpur fallback on permission denial or timeout.
+ * Opt-in browser geolocation hook that defaults to Gorakhpur, UP on initial load
+ * so visitors from any city immediately see the active wholesale marketplace.
+ *
+ * Zero `useEffect`: GPS is only requested when the user explicitly triggers `requestGps()`.
  */
 
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useCallback } from "react";
+
+export type GeoSource = "default" | "gps";
 
 // Geolocation state exposed to buyer discovery screens.
 interface GeoState {
-  lat: number | null;
-  lng: number | null;
+  lat: number;
+  lng: number;
+  source: GeoSource;
   error: string | null;
   loading: boolean;
+  requestGps: () => void;
+  resetToDefault: () => void;
+  /** Alias for `requestGps` kept for backwards compatibility. */
   retry: () => void;
 }
 
 export const GORAKHPUR_FALLBACK = { lat: 26.713254, lng: 83.330011 };
 
 export function useGeolocation(): GeoState {
-  const [attempt, setAttempt] = useState(0);
-  const [coords, setCoords] = useState<{
-    resolvedAttempt: number;
-    lat: number | null;
-    lng: number | null;
+  const [state, setState] = useState<{
+    lat: number;
+    lng: number;
+    source: GeoSource;
     error: string | null;
+    loading: boolean;
   }>({
-    resolvedAttempt: -1,
-    lat: null,
-    lng: null,
+    lat: GORAKHPUR_FALLBACK.lat,
+    lng: GORAKHPUR_FALLBACK.lng,
+    source: "default",
     error: null,
+    loading: false,
   });
 
-  useEffect(() => {
-    let active = true;
-
+  const requestGps = useCallback(() => {
     if (typeof navigator === "undefined" || !navigator.geolocation) {
-      queueMicrotask(() => {
-        if (!active) return;
-        setCoords({
-          resolvedAttempt: attempt,
-          lat: GORAKHPUR_FALLBACK.lat,
-          lng: GORAKHPUR_FALLBACK.lng,
-          error: "Location नहीं मिली — manual select करें",
-        });
+      setState({
+        lat: GORAKHPUR_FALLBACK.lat,
+        lng: GORAKHPUR_FALLBACK.lng,
+        source: "default",
+        error: "Location नहीं मिली — Gorakhpur दिखाया जा रहा है",
+        loading: false,
       });
-      return () => {
-        active = false;
-      };
+      return;
     }
+
+    setState((prev) => ({ ...prev, loading: true, error: null }));
 
     navigator.geolocation.getCurrentPosition(
       (position) => {
-        if (!active) return;
-        setCoords({
-          resolvedAttempt: attempt,
+        setState({
           lat: position.coords.latitude,
           lng: position.coords.longitude,
+          source: "gps",
           error: null,
+          loading: false,
         });
       },
       () => {
-        if (!active) return;
-        setCoords({
-          resolvedAttempt: attempt,
+        setState({
           lat: GORAKHPUR_FALLBACK.lat,
           lng: GORAKHPUR_FALLBACK.lng,
-          error: "Location नहीं मिली — manual select करें",
+          source: "default",
+          error: "Location नहीं मिली — Gorakhpur दिखाया जा रहा है",
+          loading: false,
         });
       },
       { timeout: 10_000, maximumAge: 300_000, enableHighAccuracy: false },
     );
+  }, []);
 
-    return () => {
-      active = false;
-    };
-  }, [attempt]);
-
-  const retry = useCallback(() => {
-    setAttempt((prev) => prev + 1);
+  const resetToDefault = useCallback(() => {
+    setState({
+      lat: GORAKHPUR_FALLBACK.lat,
+      lng: GORAKHPUR_FALLBACK.lng,
+      source: "default",
+      error: null,
+      loading: false,
+    });
   }, []);
 
   return {
-    lat: coords.lat,
-    lng: coords.lng,
-    error: coords.error,
-    loading: coords.resolvedAttempt !== attempt,
-    retry,
+    lat: state.lat,
+    lng: state.lng,
+    source: state.source,
+    error: state.error,
+    loading: state.loading,
+    requestGps,
+    resetToDefault,
+    retry: requestGps,
   };
 }
