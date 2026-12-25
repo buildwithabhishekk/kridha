@@ -12,7 +12,6 @@
  *   local Docker Prometheus + Alertmanager testing.
  */
 
-import { randomUUID } from "crypto";
 import { logger } from "@/lib/logger";
 
 // Supported low-cardinality metric label map.
@@ -57,7 +56,8 @@ interface GaugeDef {
 const getServiceName = () => process.env.OTEL_SERVICE_NAME ?? "kridha-api";
 const getDeployEnv = () =>
   process.env.VERCEL_ENV ?? process.env.NODE_ENV ?? "development";
-const INSTANCE_ID = `${process.env.VERCEL_REGION ?? "local"}-${randomUUID().slice(0, 8)}`;
+const INSTANCE_ID = `${process.env.VERCEL_REGION ?? "local"}-${globalThis.crypto?.randomUUID?.().slice(0, 8) ?? Math.random().toString(36).slice(2, 10)
+  }`;
 
 const counters = new Map<string, CounterDef>();
 const histograms = new Map<string, HistogramDef>();
