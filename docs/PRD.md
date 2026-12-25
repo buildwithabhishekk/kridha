@@ -204,7 +204,7 @@ Core domain models persisted in PostgreSQL (`prisma/schema.prisma`): `User`, `Re
 | **India Post API** | Auto-fill city & state from 6-digit Indian PIN code | `GET /api/pincode` with 5s timeout & manual fallback |
 | **Supabase PostgreSQL + PostGIS** | ACID relational data, spatial `ST_DWithin` search, trigram search | Prisma 7 + `@prisma/adapter-pg` + `pg.Pool` |
 | **Upstash Redis** | Geo-catalog cache-aside + 3-layer rate limiting | `@upstash/redis` + `@upstash/ratelimit` (fail-open) |
-| **Grafana Cloud (Phase 18)** | OTLP traces/metrics + PromQL alerting to IMS AWS backend | `@vercel/otel` + `src/lib/metrics.ts` via Next.js `after()` |
+| **AWS EventBridge + Lambda (`kridha-ims-monitor`)** | Scheduled deep-health polling & automated incident routing to external IMS | Polls `GET /api/internal/health` (`INTERNAL_HEALTH_TOKEN`) with rolling Redis telemetry |
 
 ---
 
@@ -246,7 +246,7 @@ Core domain models persisted in PostgreSQL (`prisma/schema.prisma`): `User`, `Re
 | NFR-004 | Serverless Budget | Production `pg.Pool` capped at `max: 3` per Vercel lambda with 10s idle release. |
 | NFR-005 | Observability | Every API request emits structured Pino JSON with `requestId`, `traceId`, `spanId`, `action`, `status`, and `ms`. |
 | NFR-006 | Localization | Full conversational Hindi (`hi`) and English (`en`) support across storefront, cart, checkout, pay, and dashboards. |
-| NFR-007 | Zero-Cost Hosting | Runs end-to-end on Vercel Hobby + Supabase Free + Upstash Free + Grafana Cloud Free ($0/month). |
+| NFR-007 | Zero-Cost Hosting | Runs end-to-end on Vercel Hobby + Supabase Free + Upstash Free + AWS Free Tier ($0/month). |
 
 ---
 
@@ -274,7 +274,7 @@ Core domain models persisted in PostgreSQL (`prisma/schema.prisma`): `User`, `Re
 - Seller Hub (`/seller/dashboard`, `products` with KYC gate, `orders`, `deals`, `pickupWindows`, `reviews`, `payouts`, `notifications`).
 - Isolated Admin Panel (`/admin/login`, `sellers`, `sellers/[userId]`, `audit`, `admins`) + context-aware `not-found.tsx` + 6 shortcut redirects.
 - 81 passing tests (60 unit + 4 integration + 17 RBAC security) + production k6 load-testing suite (`loadtest/k6/`).
-- Production observability & incident readiness: `@vercel/otel`, Grafana Cloud (Tempo + Mimir cumulative metrics), `/api/internal/health`, `/api/internal/chaos`, AWS EventBridge + Lambda (`kridha-ims-monitor`) → IMS integration, and Mumbai (`bom1`) compute alignment.
+- Production observability & incident readiness: `@vercel/otel`, `/api/metrics`, `/api/internal/health`, `/api/internal/chaos`, AWS EventBridge + Lambda (`kridha-ims-monitor`) → IMS integration, and Mumbai (`bom1`) compute alignment.
 
 ### Out of Scope / Deferred
 - Last-mile delivery riders, real-time WebSocket chat, live RazorpayX bank disbursements, paid SMS OTPs, automated GST e-invoicing.

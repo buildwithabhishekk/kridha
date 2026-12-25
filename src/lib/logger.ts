@@ -3,7 +3,7 @@
  *
  * Observability invariants:
  * - Automatically attaches active OpenTelemetry `traceId` and `spanId` to every log record
- *   via Pino `mixin()` so Vercel/Grafana logs jump directly to distributed traces.
+ *   via Pino `mixin()` so Vercel/OTLP Collector logs jump directly to distributed traces.
  * - Redacts credentials, PINs, OTPs, cookies, signatures, and bank/KYC fields before stdout.
  * - Uses `pino-pretty` in dev only; emits raw newline-delimited JSON in production.
  */

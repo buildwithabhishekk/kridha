@@ -6,7 +6,7 @@
 - **Data & Spatial Layer:** **PostgreSQL 16 + PostGIS** (Supabase Transaction Pooler `max: 3` per lambda in production; Docker locally) with GiST spatial radius search (1–50 km), `pg_trgm` bilingual fuzzy search, and sorted `SELECT ... FOR UPDATE` checkout stock locks.
 - **Payments & Settlement:** Two-phase **Razorpay** flow (5% clamped online booking advance ₹100–₹500 → physical store inspection → remaining balance Payment Link → CSPRNG 4-digit OTP handoff → net `Payout` ledger minus 2% clamped platform fee ₹10–₹500), with HMAC-SHA256 Checkout verification and `WebhookLog` `P2002` idempotency.
 - **Security & Isolation:** Custom 10-digit phone + 4-digit Argon2id PIN auth with atomic refresh rotation & `kridha_has_session` 7-day seamless sessions; completely isolated Admin surface (`AdminUser`, bcrypt-12, `ADMIN_JWT_SECRET`, `kridha_admin`, `REVIEWER` vs `SUPER_ADMIN`, `AdminAuditLog`); **AES-256-GCM** at-rest encryption for seller PAN/GST/bank numbers; 3-layer Upstash Redis rate limiting (fail-open).
-- **Observability & Testing:** `@vercel/otel`, Prometheus `/api/metrics`, trace-correlated Pino JSON logs, live `/health` dashboard (prepared for Grafana Cloud → IMS alerting), **81/81 passing Jest tests** (60 unit, 4 live Supertest integration, 17 live RBAC security), and 5 k6 load scripts.
+- **Observability & Testing:** `@vercel/otel`, Prometheus `/api/metrics`, trace-correlated Pino JSON logs, live `/health` dashboard, AWS EventBridge + Lambda (`kridha-ims-monitor`) → IMS alerting, **81/81 passing Jest tests** (60 unit, 4 live Supertest integration, 17 live RBAC security), and k6 load scripts.
 
 ## 2. Topic Priority Index
 
@@ -20,7 +20,7 @@
 | 6 | PostgreSQL Schema Design, Prisma 7 & Supabase Pooling | High | `prisma/schema.prisma, src/lib/db.ts, prisma/seed.ts` | Database pooling, schema invariants, and migration discipline determine whether a serverless app survives real concurrency. |
 | 7 | IST Timezone Engine, Pickup Windows & Refund Policy | High | `src/lib/time.ts, src/lib/refund.ts, src/services/cart.service.ts` | UTC-vs-IST bugs silently break Indian pickup slots and refund calculations the moment an app deploys from a local Windows machine to UTC Vercel servers. |
 | 8 | Next.js 16 App Router, React 19 Purity & Frontend UX | High | `src/app/**, src/components/**, src/hooks/useAuth.ts` | Production full-stack engineers own both backend invariants and frontend reliability—React 19 strict rules, caching, responsive UX, and bilingual design. |
-| 9 | Serverless Observability, OpenTelemetry & Grafana → IMS Alerting | High | `src/instrumentation.ts, src/lib/logger.ts, src/lib/metrics.ts, src/app/health/page.tsx` | Kridha is explicitly designed to act as a live production alert source feeding Grafana Cloud and your external Incident Management System (IMS). |
+| 9 | Serverless Observability, OpenTelemetry & AWS Lambda → IMS Alerting | High | `src/instrumentation.ts, src/lib/logger.ts, src/lib/metrics.ts, src/app/health/page.tsx` | Kridha is explicitly designed to act as a live production alert source monitored by AWS EventBridge + Lambda and wired into your external Incident Management System (IMS). |
 | 10 | Testing Strategy, Load Testing & Production Operations | High | `_tests_/**, jest.config.ts, package.json` | A portfolio project stands out to hiring managers when every core claim is backed by reproducible unit, integration, security, and load tests. |
 
 ## 3. 100 Technical Deep-Dive Questions (with 2 Follow-Ups & Hints Each)
@@ -128,7 +128,7 @@
 **Q19. How does Kridha handle Razorpay chargeback / dispute webhooks (`payment.dispute.created/won/lost`)?**
 - *Follow-up 1:* What state does the `SubOrder` move to on a dispute, and does it affect existing Payouts?
 - *Follow-up 2:* What observability signal should alert the operations team on disputes?
-- **Hint / Talking Points:** `payment.dispute.created` logs via namespaced key `payment.dispute.created:<disputeId>`, marks the SubOrder `DISPUTED`, and writes `OrderStatusHistory`. In Phase 18, `kridha_payments_errors_total{type='dispute'}` will trigger a high-severity Grafana alert into IMS.
+- **Hint / Talking Points:** `payment.dispute.created` logs via namespaced key `payment.dispute.created:<disputeId>`, marks the SubOrder `DISPUTED`, and writes `OrderStatusHistory`. Payment error counters and rolling Redis telemetry surface spikes to the AWS Lambda IMS monitor.
 
 **Q20. Why did you build `src/lib/pricing.ts` as pure functions shared by both backend services and frontend components?**
 - *Follow-up 1:* What is the security boundary if a malicious client manipulates the frontend preview?
@@ -465,35 +465,35 @@
 - *Follow-up 2:* Why add all 6 shortcut redirect pages (`/admin`, `/profile`, `/seller`, `/orders`, `/saved`, `/deals`)?
 - **Hint / Talking Points:** `(protected)/layout.tsx` originally returned bare `children` without `<Navbar/>` or `<Footer/>`, and `(protected)/cart/page.tsx` duplicated `profile/cart`. Wrapping `(protected)` with `<AuthGuard>` + `<Navbar/>` + `<Footer/>` and redirecting intuitive shortcut URLs eliminates dead ends and 404s.
 
-### Topic 09: Serverless Observability, OpenTelemetry & Grafana → IMS Alerting
+### Topic 09: Serverless Observability, OpenTelemetry & AWS Lambda → IMS Alerting
 **Priority:** High · **Primary files:** `src/instrumentation.ts, src/lib/logger.ts, src/lib/metrics.ts, src/app/health/page.tsx`
 
-> **Why a CTO asks this:** Kridha is explicitly designed to act as a live production alert source feeding Grafana Cloud and your external Incident Management System (IMS).
+> **Why a CTO asks this:** Kridha is explicitly designed to act as a live production alert source monitored by AWS EventBridge + Lambda and wired into your external Incident Management System (IMS).
 
 **Q81. Why did you replace Sentry with `@vercel/otel`, Pino JSON logs, and Prometheus `/api/metrics`?**
 - *Follow-up 1:* How does `withLogger()` correlate Pino log lines with OpenTelemetry distributed traces?
 - *Follow-up 2:* What fields appear in every structured API request log?
-- **Hint / Talking Points:** OTel + Prometheus align natively with Grafana Cloud Free Tier ($0/mo) and PromQL alerting into IMS. `withLogger()` reads `trace.getActiveSpan()?.spanContext()` to inject `traceId` and `spanId` alongside `requestId`, `action`, `method`, `path`, `status`, and `ms`.
+- **Hint / Talking Points:** OTel + Pino + rolling Redis telemetry keep observability 100% free tier ($0/mo) and directly consumable by AWS Lambda → IMS. `withLogger()` reads `trace.getActiveSpan()?.spanContext()` to inject `traceId` and `spanId` alongside `requestId`, `action`, `method`, `path`, `status`, and `ms`.
 
 **Q82. Why do in-memory Prometheus counters (`/api/metrics`) lose accuracy on Vercel Serverless, and how does Kridha solve this?**
 - *Follow-up 1:* What role does Next.js `after()` play in OTLP metric pushing?
-- *Follow-up 2:* What happens if the Grafana Cloud OTLP endpoint is slow or temporarily unreachable?
+- *Follow-up 2:* What happens if an OTLP endpoint or Redis telemetry write is slow or temporarily unreachable?
 - **Hint / Talking Points:** Each ephemeral Vercel lambda has isolated memory that resets on cold starts, so pull-scraping `/api/metrics` misses short-lived invocations. Pushing OTLP delta metrics inside Next.js `after()` flushes asynchronously after the HTTP response is sent, with bounded timeout so user latency is unaffected.
 
-**Q83. Walk through the planned Phase 18 alert pipeline: Kridha (Vercel) → Grafana Cloud → IMS (AWS Backend).**
-- *Follow-up 1:* Which three Kridha services will generate alerts, and what PromQL rules make sense for each?
-- *Follow-up 2:* How does IMS authenticate and deduplicate incoming alerts from Grafana?
-- **Hint / Talking Points:** 1) Payment Service: spike in `kridha_payments_errors_total` (Razorpay 5xx/signature failures); 2) Database Service: Prisma/PG errors or `/api/health` 503; 3) Redis Service: sustained fail-open rate-limit/cache errors. Grafana webhook sends signed payloads to IMS, which verifies HMAC, deduplicates by fingerprint, tracks SLAs, and runs AI triage.
+**Q83. Walk through Kridha's live alert pipeline: Kridha (Vercel) → AWS EventBridge + Lambda → IMS (AWS Backend).**
+- *Follow-up 1:* Which Kridha services are monitored, and what thresholds trigger incidents?
+- *Follow-up 2:* How does the Lambda poller authenticate to Kridha and deduplicate/resolve incidents in IMS?
+- **Hint / Talking Points:** AWS EventBridge invokes `kridha-ims-monitor` Lambda on a schedule; Lambda calls `GET /api/internal/health` with `Bearer INTERNAL_HEALTH_TOKEN` to inspect live DB/Redis probes and rolling Redis telemetry (`db_errors`, `redis_errors`, `payment_errors`, `api_5xx`), then opens or auto-resolves incidents in IMS.
 
 **Q84. How does `GET /api/health` differentiate between `ok` (200), `degraded` (200), and `down` (503)?**
 - *Follow-up 1:* Why return HTTP `200` (not `503`) when PostgreSQL is healthy and only Redis is down?
 - *Follow-up 2:* How does `/health` render live telemetry without any `useEffect`?
 - **Hint / Talking Points:** Because Kridha fails open on Redis, the marketplace still serves orders when only Redis is down (`status: 'degraded', 200`); if PostgreSQL is down, core commerce cannot run (`status: 'down', 503`). `/health` uses TanStack Query `refetchInterval: 10_000` with SVG telemetry visuals and RTT measurement.
 
-**Q85. Why are Grafana Cloud Free Tier, OpenTelemetry, and Vercel Hobby genuinely $0/month for this portfolio setup?**
-- *Follow-up 1:* What are the concrete free-tier limits to keep in mind (Prometheus series, trace volume, Vercel Cron)?
+**Q85. Why are AWS EventBridge/Lambda Free Tier, OpenTelemetry, and Vercel Hobby genuinely $0/month for this portfolio setup?**
+- *Follow-up 1:* What are the concrete free-tier limits to keep in mind (Lambda invocations, Upstash commands, Vercel Cron)?
 - *Follow-up 2:* How do you prevent high-cardinality label explosions in Prometheus/OTLP metrics?
-- **Hint / Talking Points:** Grafana Free includes 10k active Prometheus series, 50 GB traces/logs, and Grafana Alerting with hard caps (no surprise bills). Avoid putting unbounded IDs (`userId`, `orderId`, `productId`) as metric labels—only use bounded enums (`route_group`, `status_class`, `event_type`, `layer`).
+- **Hint / Talking Points:** AWS Free Tier includes 1M Lambda requests/month and EventBridge scheduled rules at negligible/zero cost. Avoid putting unbounded IDs (`userId`, `orderId`, `productId`) as metric labels—only use bounded enums (`route_group`, `status_class`, `event_type`, `layer`).
 
 **Q86. How would you diagnose a sudden spike in `POST /api/cart/checkout` p95 latency from 250ms to 4,000ms?**
 - *Follow-up 1:* Which traces and logs separate Supabase pool wait vs slow PostGIS query vs Razorpay API latency?
@@ -503,14 +503,14 @@
 **Q87. Why should `GET /api/metrics` be protected or rate-limited before broad public exposure?**
 - *Follow-up 1:* What operational information could an attacker infer from an unprotected `/api/metrics` endpoint?
 - *Follow-up 2:* How would you secure `/api/metrics` if external Prometheus scrapes it?
-- **Hint / Talking Points:** Public metrics reveal order volume, error spikes, and rate-limit trip points. In production, either disable public scraping once OTLP push to Grafana Cloud is active, or gate `/api/metrics` with `Authorization: Bearer <METRICS_SECRET>` using `safeEqual`.
+- **Hint / Talking Points:** Public metrics reveal order volume, error spikes, and rate-limit trip points. In production, `/api/metrics` is gated with `Authorization: Bearer <METRICS_SECRET>` using `safeEqual`.
 
 **Q88. How do you verify OTLP trace and metric delivery locally before deploying to Vercel?**
-- *Follow-up 1:* What local tool (e.g., Grafana LGTM Docker image or OTel Collector) can receive OTLP on `localhost:4318`?
+- *Follow-up 1:* What local tool (e.g., an OTel Collector container) can receive OTLP on `localhost:4318`?
 - *Follow-up 2:* How do you confirm Next.js `after()` actually completed before the lambda froze?
-- **Hint / Talking Points:** Run `grafana/otel-lgtm` locally or point `OTEL_EXPORTER_OTLP_ENDPOINT` at Grafana Cloud's test stack, trigger a checkout + simulated error, and verify spans/metrics appear within 15–30s with matching `traceId` in Pino logs.
+- **Hint / Talking Points:** Run a local OTel Collector, trigger a checkout + simulated error, and verify spans/metrics appear with matching `traceId` in Pino logs.
 
-**Q89. What alert fatigue traps should you avoid when wiring Grafana alerts into IMS?**
+**Q89. What alert fatigue traps should you avoid when wiring AWS Lambda health alerts into IMS?**
 - *Follow-up 1:* Why alert on sustained error rate (`rate(...[5m]) > threshold` for `2m`) instead of a single failed request?
 - *Follow-up 2:* How should severity (`P0`–`P3`) map between Kridha failures and IMS incidents?
 - **Hint / Talking Points:** Single transient network blips create noisy alerts. Use burn-rate or 5-minute window thresholds: DB down / checkout 5xx spike → `P0`; Razorpay webhook/verify error spike → `P1`; Redis fail-open degradation → `P2`.
@@ -582,7 +582,7 @@
 | **4-Digit PIN + Fail-Open Redis** | Argon2id + 3-layer Redis rate limits (`accountLimiter` per phone). | If Redis is down, `accountLimiter` fails open. Next step: add DB-backed failed-attempt lockout on `User` (matching `AdminUser`). |
 | **Hot-SKU `FOR UPDATE` Lock** | Sorted `SELECT ... FOR UPDATE` guarantees zero oversells and zero deadlocks. | Serializes checkouts on one hot SKU under extreme flash-sale traffic. Next step: optimistic `UPDATE ... WHERE available >= qty` or queue sharding if measured p95 spikes. |
 | **Test-Mode Payouts & Refunds** | Recorded atomically in `Payout` and `Refund` PostgreSQL ledgers. | Live RazorpayX fund transfers and automated Razorpay `.refund()` calls are intentionally deferred on developer test accounts. |
-| **In-Memory Prometheus Counters** | Exposed at `GET /api/metrics` + OTLP cumulative push via `after()` + rolling Redis telemetry. | Serverless cold starts reset process-local counters; mitigated by Grafana Cloud Mimir ingestion and AWS EventBridge + Lambda (`kridha-ims-monitor`) polling `/api/internal/health` into IMS. |
+| **In-Memory Prometheus Counters** | Exposed at `GET /api/metrics` + rolling Redis telemetry (`kridha:tel:*`). | Serverless cold starts reset process-local counters; mitigated by rolling Redis telemetry buckets read by AWS EventBridge + Lambda (`kridha-ims-monitor`) polling `/api/internal/health` into IMS. |
 | **Single-IP k6 Production Load Tests** | Verified up to 150 VUs (28,814 reqs, 174 req/s, `0%` `5xx`, `bom1` p95 `126–166 ms`). | `98.1%` `429` shedding from one IP protected PostgreSQL; true DB pooler/lock ceilings should be benchmarked on an isolated staging DB rather than disabling prod rate limits. |
 | **Vercel Hobby Daily Cron Limit** | `expire-orders` and `transfer-advances` secured by `CRON_SECRET`. | Mitigated 15m hold expiry via lazy `releaseExpiredHoldsForProduct()` inside checkout; external free scheduler can ping `expire-orders` every 15m if desired. |
 
@@ -592,4 +592,4 @@
 2. **Topics 03 & 04 (Dual-Surface Auth, Refresh Rotation & AES-256-GCM Encryption):** Practice explaining why `kridha_refresh` is path-scoped to `/api/auth`, why `kridha_has_session` exists, and how Admin isolation works.
 3. **Topics 05 & 06 (PostGIS Spatial Search & Supabase Pooler Math):** Know `ST_DWithin` + GiST + `pg_trgm` + `max: 3` per Vercel lambda.
 4. **Topics 07 & 08 (IST Time Engine & React 19 / TanStack Query UX):** Be ready to walk through a real bug you debugged from logs (`201 kg` tier mismatch, `/admin/login` proxy fallthrough, `/pay` StrictMode).
-5. **Topics 09 & 10 (Serverless OTel → Grafana → IMS & Testing/k6):** Connect Kridha directly to your IMS project as a cohesive production ecosystem.
+5. **Topics 09 & 10 (Serverless OTel + AWS Lambda → IMS & Testing/k6):** Connect Kridha directly to your IMS project as a cohesive production ecosystem.

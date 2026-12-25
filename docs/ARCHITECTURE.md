@@ -78,17 +78,15 @@ sequenceDiagram
   API->>PG: FOR UPDATE verify OTP, clear deliveryOtp, COMPLETED + Payout(PENDING)
 ```
 
-### 3. Serverless Observability & Alerting Pipeline (Live: Grafana Cloud + AWS Lambda → IMS)
+### 3. Serverless Observability & Alerting Pipeline (Live: AWS EventBridge + Lambda → IMS)
 
 ```mermaid
 flowchart LR
   Route["Next.js Route Handler<br/>withLogger()"] --> Pino["Pino JSON Logs<br/>traceId + spanId + requestId"]
   Route --> OTel["@vercel/otel<br/>src/instrumentation.ts"]
-  Route --> Metrics["OTLP Cumulative Metrics<br/>src/lib/metrics.ts"]
+  Route --> Metrics["Prometheus / Rolling Redis Telemetry<br/>src/lib/metrics.ts"]
 
-  Metrics -->|"GET /api/metrics"| Prom["Prometheus Scrape"]
-  Metrics -->|"Next.js after() OTLP/HTTP cumulative push"| Grafana["Grafana Cloud (Free Tier)<br/>Tempo Traces + Mimir Metrics"]
-  OTel -->|"OTLP Traces"| Grafana
+  Metrics -->|"GET /api/metrics"| Prom["Prometheus Scrape (Bearer)"]
 
   EB["AWS EventBridge (Schedule)"] --> Lambda["AWS Lambda<br/>kridha-ims-monitor"]
   Lambda -->|"GET /api/internal/health<br/>Bearer INTERNAL_HEALTH_TOKEN"| Health["Kridha Deep Health +<br/>Rolling Redis Telemetry"]
@@ -355,12 +353,12 @@ Local Redis skips eager TCP connection when `process.env.NEXT_PHASE === "phase-p
 
 | Status | Accepted |
 | --- | --- |
-| Context | Sentry adds paid-tier dependency overhead and does not provide Prometheus/OTLP metrics needed to trigger Grafana Cloud alerts into the external IMS project. |
-| Decision | Remove Sentry; instrument Kridha with `@vercel/otel` (`src/instrumentation.ts`), trace-correlated Pino JSON logging (`traceId`/`spanId`), Prometheus text output (`GET /api/metrics`), edge-safe UUID instance IDs (`globalThis.crypto.randomUUID()`), non-blocking OTLP cumulative metric pushes to Grafana Cloud Mimir in Next.js `after()`, and an AWS EventBridge + Lambda (`kridha-ims-monitor`) poller hitting `/api/internal/health` to open/resolve IMS incidents. |
-| Alternatives | Sentry SaaS; Vercel Pro Log Drains (paid). |
-| Rationale | 100% free tier ($0/month) end-to-end observability, tracing, and automated incident detection. |
-| Trade-offs | In-memory Prometheus counters reset on lambda cold starts (mitigated by OTLP cumulative pushes + rolling Redis telemetry buckets). |
-| Consequences | Verified Grafana Mimir ingestion and live AWS EventBridge/Lambda → IMS incident alerting. |
+| Context | Sentry adds paid-tier dependency overhead and does not integrate directly with our custom AWS EventBridge + Lambda → IMS incident pipeline. |
+| Decision | Remove Sentry; instrument Kridha with `@vercel/otel` (`src/instrumentation.ts`), trace-correlated Pino JSON logging (`traceId`/`spanId`), Bearer-protected Prometheus text output (`GET /api/metrics`), edge-safe UUID instance IDs (`globalThis.crypto.randomUUID()`), rolling Redis telemetry buckets (`kridha:tel:*`), and an AWS EventBridge + Lambda (`kridha-ims-monitor`) poller hitting `/api/internal/health` to open/resolve IMS incidents. |
+| Alternatives | Sentry SaaS; Grafana Cloud; Vercel Pro Log Drains (paid). |
+| Rationale | 100% free tier ($0/month) end-to-end observability, tracing, and automated incident detection without third-party alerting SaaS. |
+| Trade-offs | In-memory Prometheus counters reset on lambda cold starts (mitigated by rolling Redis telemetry buckets read by `/api/internal/health`). |
+| Consequences | Live AWS EventBridge + Lambda → IMS incident alerting with zero external alerting SaaS dependency. |
 
 ### ADR-018: Declarative Data Fetching (TanStack Query) & Zero-`useEffect` Client Loaders
 

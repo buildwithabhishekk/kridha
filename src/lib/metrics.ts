@@ -7,7 +7,7 @@
  * - Here, every route invocation records low-cardinality Counters & Histograms and
  *   flushes delta batches via standard OTLP/HTTP JSON (`POST ${OTEL_EXPORTER_OTLP_ENDPOINT}/v1/metrics`)
  *   inside Next.js `after()` — guaranteeing delivery before lambda freeze with zero added p95 latency.
- * - Grafana Cloud OTLP natively ingests these OTLP metrics into Prometheus/Mimir for PromQL
+ * - OTLP Collector Cloud OTLP natively ingests these OTLP metrics into Prometheus/Mimir for PromQL
  *   dashboards & alerting, while `formatPrometheusText()` also powers `GET /api/metrics` for
  *   local Docker Prometheus + Alertmanager testing.
  */
@@ -62,7 +62,7 @@ const INSTANCE_ID = `${process.env.VERCEL_REGION ?? "local"}-${globalThis.crypto
 const counters = new Map<string, CounterDef>();
 const histograms = new Map<string, HistogramDef>();
 const gauges = new Map<string, GaugeDef>();
-// Fixed per-process start timestamp for OTLP CUMULATIVE temporality (required by Grafana Cloud Mimir)
+// Fixed per-process start timestamp for OTLP CUMULATIVE temporality (required by OTLP Collector Cloud Mimir)
 let processStartTimeNs = BigInt(Date.now()) * BigInt(1_000_000);
 let lastFlushTimeNs = processStartTimeNs;
 
@@ -459,7 +459,7 @@ export function formatPrometheusText(): string {
   return lines.join("\n") + (lines.length ? "\n" : "");
 }
 
-// ── OTLP/HTTP JSON Metric Push (Vercel Serverless -> Grafana Cloud / Collector)
+// ── OTLP/HTTP JSON Metric Push (Vercel Serverless -> OTLP Collector Cloud / Collector)
 
 function toOtlpAttributes(labels: MetricLabels) {
   return Object.entries(labels)
@@ -505,7 +505,7 @@ export function drainOtlpMetricsPayload(): Record<string, unknown> | null {
       unit: "",
       sum: {
         dataPoints,
-        aggregationTemporality: 2, // AGGREGATION_TEMPORALITY_CUMULATIVE (Grafana Cloud Mimir requirement)
+        aggregationTemporality: 2, // AGGREGATION_TEMPORALITY_CUMULATIVE (OTLP Collector Cloud Mimir requirement)
         isMonotonic: true,
       },
     });
@@ -622,7 +622,7 @@ function resolveOtlpMetricsUrl(): string | null {
 }
 
 /**
- * Pushes buffered delta metrics to the configured OTLP/HTTP endpoint (Grafana Cloud / Collector).
+ * Pushes buffered delta metrics to the configured OTLP/HTTP endpoint (OTLP Collector Cloud / Collector).
  * Safe to invoke inside Next.js `after()`; no-ops cleanly when `OTEL_EXPORTER_OTLP_ENDPOINT` is unset.
  */
 export async function flushMetricsOtlp(): Promise<void> {

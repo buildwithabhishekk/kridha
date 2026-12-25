@@ -17,9 +17,9 @@ const CHALLENGES = [
       "Supabase Transaction Pooler (`DATABASE_URL`) paired with a `globalThis`-cached `pg.Pool` capped at `max: 3` per Vercel lambda and `allowExitOnIdle: true`.",
   },
   {
-    problem: "Prometheus Metrics on Ephemeral Serverless",
+    problem: "Observability on Ephemeral Serverless",
     solution:
-      "Delta OTLP/HTTP JSON batches flushed inside Next.js 16 `after()` push Prometheus-compatible counters and histograms to Grafana Cloud with zero added latency.",
+      "OpenTelemetry tracing (`@vercel/otel`), rolling Redis telemetry buckets, and `/api/internal/health` probes feed an AWS EventBridge + Lambda monitor wired to our Incident Management System with zero added request latency.",
   },
 ];
 

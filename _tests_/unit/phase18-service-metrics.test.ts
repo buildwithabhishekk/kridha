@@ -106,7 +106,7 @@ describe("Phase 18 service telemetry metrics (Payment, DB, Redis, Health)", () =
 
   test("flushMetricsOtlp decodes Basic%20 header and fails open with warning on non-2xx", async () => {
     process.env.OTEL_EXPORTER_OTLP_ENDPOINT =
-      "https://otlp-gateway-prod-ap-south-1.grafana.net/otlp";
+      "https://otlp.example.com/otlp";
     process.env.OTEL_EXPORTER_OTLP_HEADERS = "Authorization=Basic%20dGVzdDp0b2tlbg==";
 
     const warnSpy = jest.spyOn(logger, "warn").mockImplementation(() => logger);
@@ -126,7 +126,7 @@ describe("Phase 18 service telemetry metrics (Payment, DB, Redis, Health)", () =
       { headers: Record<string, string> },
     ];
     expect(url).toBe(
-      "https://otlp-gateway-prod-ap-south-1.grafana.net/otlp/v1/metrics",
+      "https://otlp.example.com/otlp/v1/metrics",
     );
     expect(init.headers.Authorization).toBe("Basic dGVzdDp0b2tlbg==");
     expect(warnSpy).toHaveBeenCalledTimes(1);

@@ -8,7 +8,7 @@
 
 Kridha is a hyperlocal B2B + B2C wholesale self-pickup marketplace built for Indian kirana store owners, local mills, and bulk buyers. It connects nearby verified suppliers with buyers through PostGIS radius discovery, tiered bulk pricing, two-phase Razorpay payments, and 4-digit OTP store handoffs—removing delivery overhead while protecting both sides from no-shows and quality disputes.
 
-> **Project status:** Live in production at [kridha-marketplace.vercel.app](https://kridha-marketplace.vercel.app) (Vercel Mumbai `bom1` co-located with Supabase `ap-south-1`). Phases 1–19 complete with a green GitHub Actions CI/CD pipeline (`tsc`, `lint`, 81/81 unit/integration/security tests, PostGIS migration + build verification), production k6 load-test benchmarks, Grafana Cloud OTLP observability, and live AWS EventBridge + Lambda → Incident Management System (IMS) monitoring.
+> **Project status:** Live in production at [kridha-marketplace.vercel.app](https://kridha-marketplace.vercel.app) (Vercel Mumbai `bom1` co-located with Supabase `ap-south-1`). Phases 1–19 complete with a green GitHub Actions CI/CD pipeline (`tsc`, `lint`, 81/81 unit/integration/security tests, PostGIS migration + build verification), production k6 load-test benchmarks and live AWS EventBridge + Lambda → Incident Management System (IMS) monitoring.
 
 ## The problem
 
@@ -24,7 +24,7 @@ Kridha solves this with a transparent self-pickup workflow: buyers discover veri
 - **Server-verified Razorpay settlement:** Client Checkout HMAC-SHA256 verification (`POST /api/payments/verify`) paired with atomic `WebhookLog` `P2002` idempotent webhook reconciliation and expired payment-link recovery.
 - **Dual-surface authentication & KYC encryption:** 10-digit phone + 4-digit Argon2id PIN buyer/seller auth with atomic refresh-token rotation and reuse detection, completely isolated from bcrypt-12 Admin auth (`kridha_admin` + `ADMIN_JWT_SECRET`). Seller PAN, GST, and bank details are encrypted at rest using AES-256-GCM.
 - **Role-based dashboards & public storefronts:** Bilingual (conversational Hindi & English) Buyer Account (`Buying`), Seller Hub (`Selling` — Products, Orders, Deals, Pickup Windows, Reviews, Payouts), Public Storefronts (`/sellers/[id]`), and Isolated Admin Panel (`/admin/sellers`, `/admin/audit`, `/admin/admins`).
-- **Production observability & incident readiness:** `@vercel/otel` traces + non-blocking OTLP cumulative metric pushes to Grafana Cloud (Tempo + Mimir) via Next.js `after()`, Bearer-protected `/api/metrics`, deep health + rolling Redis telemetry (`/api/internal/health`), TTL-bounded chaos drills (`/api/internal/chaos`), and an AWS EventBridge + Lambda (`kridha-ims-monitor`) poller wired to an external IMS.
+- **Production observability & incident readiness:** \@vercel/otel`tracing, Bearer-protected`/api/metrics`, deep health + rolling Redis telemetry (`/api/internal/health`), TTL-bounded chaos drills (`/api/internal/chaos`), and an AWS EventBridge + Lambda (`kridha-ims-monitor`) poller wired to an external IMS.`
 
 ## How it works
 
@@ -50,23 +50,23 @@ PostgreSQL (with PostGIS) is the single source of truth. Redis (Upstash HTTP in 
 
 All benchmarks ran against live production (`https://kridha-marketplace.vercel.app`) with `proxy.ts`, Upstash Redis rate limiting, and Supabase PostgreSQL active (no security layers bypassed):
 
-| Run / Configuration | Load Profile | Throughput | `5xx` / `503` | `429` Rate Limit | Latency (p95) | Key Finding |
-| --- | --- | --- | --- | --- | --- | --- |
-| **Pre-alignment (`iad1` → `ap-south-1`)** | 8,022 reqs, 9.5 min, peak 50 VUs (single IP) | 14.05 req/s | `0.00%` (`0`) | `89.30%` | `2,859 ms` (`expected_response:true`) | Cross-ocean RTT inflated uncached DB/health latency; 121 TCP/TLS/EOF drops (~1.5%). |
-| **Post-alignment Phase A (`bom1` → `ap-south-1`)** | 582 reqs, 60s, 6 VUs (single IP) | 9.49 req/s | `0.00%` (`0`) | `65.63%` | Products `166.09 ms`, Deals `161.26 ms`, Health `159.05 ms` | Moving Vercel functions to Mumbai (`bom1`) eliminated cross-ocean overhead. |
-| **Post-alignment Phase B (`bom1` → `ap-south-1`)** | 28,814 reqs, 2m45s, 5 → 150 VUs (single IP) | 173.99 req/s | `0.00%` (`0`) | `98.10%` | Products `125.52 ms`, Deals `126.80 ms`, Health `130.72 ms` | Rate limiter shielded PostgreSQL from saturation; 440 transport/timeout drops (~1.53%) at peak burst. |
+| Run / Configuration                                | Load Profile                                 | Throughput   | `5xx` / `503` | `429` Rate Limit | Latency (p95)                                               | Key Finding                                                                                           |
+| -------------------------------------------------- | -------------------------------------------- | ------------ | ------------- | ---------------- | ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| **Pre-alignment (`iad1` → `ap-south-1`)**          | 8,022 reqs, 9.5 min, peak 50 VUs (single IP) | 14.05 req/s  | `0.00%` (`0`) | `89.30%`         | `2,859 ms` (`expected_response:true`)                       | Cross-ocean RTT inflated uncached DB/health latency; 121 TCP/TLS/EOF drops (~1.5%).                   |
+| **Post-alignment Phase A (`bom1` → `ap-south-1`)** | 582 reqs, 60s, 6 VUs (single IP)             | 9.49 req/s   | `0.00%` (`0`) | `65.63%`         | Products `166.09 ms`, Deals `161.26 ms`, Health `159.05 ms` | Moving Vercel functions to Mumbai (`bom1`) eliminated cross-ocean overhead.                           |
+| **Post-alignment Phase B (`bom1` → `ap-south-1`)** | 28,814 reqs, 2m45s, 5 → 150 VUs (single IP)  | 173.99 req/s | `0.00%` (`0`) | `98.10%`         | Products `125.52 ms`, Deals `126.80 ms`, Health `130.72 ms` | Rate limiter shielded PostgreSQL from saturation; 440 transport/timeout drops (~1.53%) at peak burst. |
 
 ## Core concepts and architecture
 
-| Concept | How Kridha uses it |
-| --- | --- |
-| Full-stack modular monolith | Next.js 16 App Router hosts both SSR/RSC storefront pages and 60 typed REST route handlers organized into `route → service → repo`. |
-| Two-phase order state machine | Explicit `OrderStatus` transition table (`PENDING → CONFIRMED → AWAITING_PAYMENT → READY_FOR_OTP_VERIFICATION → COMPLETED`, plus `CANCELLED` and `DISPUTED`) enforced under `FOR UPDATE`. |
-| Sorted row locking | Checkout acquires `Product` row locks in deterministic ascending `id` order to eliminate AB-BA deadlocks across multi-item carts. |
-| Atomic payment reconciliation | Both Checkout verification and Razorpay webhooks enforce constant-time HMAC-SHA256 checks and PostgreSQL `@unique` (`P2002`) deduplication. |
-| Field-level encryption at rest | AES-256-GCM (`enc:v1:<iv>:<tag>:<ciphertext>`) encrypts seller PAN, GST, and bank account numbers before Prisma writes. |
-| Fail-open caching & rate limiting | Upstash Redis caches hot geo-feeds and enforces 3-layer rate limits (per-IP, per-account login stuffing, global auth DDoS) while failing open if Redis is unreachable. |
-| Serverless observability & IMS | `@vercel/otel` + OTLP cumulative pushes to Grafana Cloud Mimir/Tempo + AWS EventBridge/Lambda polling `/api/internal/health` to open/resolve IMS incidents. |
+| Concept                           | How Kridha uses it                                                                                                                                                                        |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --- |
+| Full-stack modular monolith       | Next.js 16 App Router hosts both SSR/RSC storefront pages and 60 typed REST route handlers organized into `route → service → repo`.                                                       |
+| Two-phase order state machine     | Explicit `OrderStatus` transition table (`PENDING → CONFIRMED → AWAITING_PAYMENT → READY_FOR_OTP_VERIFICATION → COMPLETED`, plus `CANCELLED` and `DISPUTED`) enforced under `FOR UPDATE`. |
+| Sorted row locking                | Checkout acquires `Product` row locks in deterministic ascending `id` order to eliminate AB-BA deadlocks across multi-item carts.                                                         |
+| Atomic payment reconciliation     | Both Checkout verification and Razorpay webhooks enforce constant-time HMAC-SHA256 checks and PostgreSQL `@unique` (`P2002`) deduplication.                                               |
+| Field-level encryption at rest    | AES-256-GCM (`enc:v1:<iv>:<tag>:<ciphertext>`) encrypts seller PAN, GST, and bank account numbers before Prisma writes.                                                                   |
+| Fail-open caching & rate limiting | Upstash Redis caches hot geo-feeds and enforces 3-layer rate limits (per-IP, per-account login stuffing, global auth DDoS) while failing open if Redis is unreachable.                    |
+| Serverless observability & IMS    | \@vercel/otel`tracing + rolling Redis telemetry buckets + AWS EventBridge/Lambda polling`/api/internal/health` to open/resolve IMS incidents.                                             | `   |
 
 ## Technology
 
@@ -75,7 +75,7 @@ All benchmarks ran against live production (`https://kridha-marketplace.vercel.a
 - **Caching & Rate Limiting:** Upstash Redis (HTTP serverless) / Local Redis 7 (Docker dev), `@upstash/ratelimit`
 - **Payments & Media:** Razorpay (Orders, Checkout, Payment Links, Webhooks), Cloudinary (signed direct uploads)
 - **Security & Auth:** Argon2id (user PINs), bcrypt-12 (admin passwords), HS256 JWT (`jsonwebtoken`), AES-256-GCM (`node:crypto`)
-- **Validation & Observability:** Zod v4, Pino JSON logger, `@vercel/otel`, Grafana Cloud (Tempo + Mimir), Prometheus `/api/metrics`, AWS EventBridge + Lambda (`kridha-ims-monitor`)
+- **Validation & Observability:** Zod v4, Pino JSON logger, \@vercel/otel`, AWS EventBridge + Lambda (`kridha-ims-monitor`)`
 - **CI/CD & Testing:** GitHub Actions (Node 22, typecheck, lint, unit tests, PostGIS migration/seed/build + 15-min `expire-orders` cron), Jest (unit, Supertest integration, RBAC security), k6 load scripts, Docker Compose
 
 ## Run locally
@@ -122,6 +122,7 @@ npm run dev
 ```
 
 Seeded local accounts (PIN `1234`):
+
 - **Buyer:** `9876540099` (plus race-test buyers `9876540010`, `9876540011`)
 - **Verified Sellers:** `9876540001`, `9876540002`
 

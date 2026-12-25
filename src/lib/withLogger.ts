@@ -6,7 +6,7 @@
  *    and sets `kridha.action` on the active OpenTelemetry span.
  * 2. Records Prometheus/OTLP HTTP request counter + latency histogram (`metrics.httpRequest`).
  * 3. Schedules `flushMetricsOtlp()` inside Next.js 16 `after()` so Vercel pushes buffered
- *    delta metrics to Grafana Cloud / OTel Collector after response bytes flush — zero latency impact.
+ *    delta metrics to OTel Collector after response bytes flush — zero latency impact.
  */
 
 import { NextRequest, NextResponse, after } from "next/server";
