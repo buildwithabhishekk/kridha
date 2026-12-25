@@ -1,5 +1,8 @@
 # Kridha — Hyperlocal B2B + B2C Wholesale Self-Pickup Marketplace
 
+- **Repository:** https://github.com/buildwithabhishekk/kridha
+- **Production URL:** https://kridha-marketplace.vercel.app
+
 **Status:** Finalized — synchronized with Phase 17 implementation
 
 **Scope:** Full-Stack MVP (Web + API + Admin Panel)
@@ -263,14 +266,15 @@ Core domain models persisted in PostgreSQL (`prisma/schema.prisma`): `User`, `Re
 
 ## 15. MVP Scope
 
-### In Scope (Implemented Phases 1–17)
+### In Scope (Implemented Phases 1–19)
 - Phone+PIN auth, atomic refresh rotation, PIN reset, guarded account deletion.
 - Buyer-to-Seller onboarding wizard (wide 2-column desktop layout, field rules, PIN auto-fill, AES-256-GCM KYC encryption).
 - Public e-commerce homepage (hero search, 10-category shelf, live deals, nearby wholesale grid), `/products`, `/products/[id]`, `/sellers/[id]`, `/health`, `/engineering`, `/our-story`, `/support`.
 - Multi-seller cart (`₹1,000` minimum, step-aligned stepper, platform fee & advance preview), `/checkout`, `/pay` (event-driven `<Script>` Razorpay loader), `/profile/*` dashboard.
 - Seller Hub (`/seller/dashboard`, `products` with KYC gate, `orders`, `deals`, `pickupWindows`, `reviews`, `payouts`, `notifications`).
 - Isolated Admin Panel (`/admin/login`, `sellers`, `sellers/[userId]`, `audit`, `admins`) + context-aware `not-found.tsx` + 6 shortcut redirects.
-- 81 passing tests (60 unit + 4 integration + 17 RBAC security) + 5 k6 load scripts.
+- 81 passing tests (60 unit + 4 integration + 17 RBAC security) + production k6 load-testing suite (`loadtest/k6/`).
+- Production observability & incident readiness: `@vercel/otel`, Grafana Cloud (Tempo + Mimir cumulative metrics), `/api/internal/health`, `/api/internal/chaos`, AWS EventBridge + Lambda (`kridha-ims-monitor`) → IMS integration, and Mumbai (`bom1`) compute alignment.
 
 ### Out of Scope / Deferred
 - Last-mile delivery riders, real-time WebSocket chat, live RazorpayX bank disbursements, paid SMS OTPs, automated GST e-invoicing.
@@ -279,7 +283,6 @@ Core domain models persisted in PostgreSQL (`prisma/schema.prisma`): `User`, `Re
 
 ## 16. Future Scope
 
-- **Phase 18:** Wire Grafana Cloud Free Tier OTLP + PromQL alert rules (Payment errors, DB latency/outage, Redis degradation) into the external IMS AWS backend webhook.
 - **Dispute Management UI:** Admin workbench for resolving `DISPUTED` SubOrders.
 - **WhatsApp Business Notifications:** Order confirmation and OTP delivery over WhatsApp.
 
@@ -306,7 +309,7 @@ Core domain models persisted in PostgreSQL (`prisma/schema.prisma`): `User`, `Re
 
 | ID | Question | Impact |
 | --- | --- | --- |
-| OQ-001 | Exact IMS AWS webhook URL & signing secret for Grafana Cloud Contact Point? | Required to complete Phase 18 alert routing. |
+| OQ-001 | *(Resolved)* IMS alert routing | Wired via AWS EventBridge + Lambda (`kridha-ims-monitor`) polling `/api/internal/health` (`INTERNAL_HEALTH_TOKEN`). |
 | OQ-002 | Should `PlatformConfig` have an Admin UI editor post-MVP? | Currently managed via seed/DB migration. |
 
 ---

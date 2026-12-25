@@ -582,7 +582,8 @@
 | **4-Digit PIN + Fail-Open Redis** | Argon2id + 3-layer Redis rate limits (`accountLimiter` per phone). | If Redis is down, `accountLimiter` fails open. Next step: add DB-backed failed-attempt lockout on `User` (matching `AdminUser`). |
 | **Hot-SKU `FOR UPDATE` Lock** | Sorted `SELECT ... FOR UPDATE` guarantees zero oversells and zero deadlocks. | Serializes checkouts on one hot SKU under extreme flash-sale traffic. Next step: optimistic `UPDATE ... WHERE available >= qty` or queue sharding if measured p95 spikes. |
 | **Test-Mode Payouts & Refunds** | Recorded atomically in `Payout` and `Refund` PostgreSQL ledgers. | Live RazorpayX fund transfers and automated Razorpay `.refund()` calls are intentionally deferred on developer test accounts. |
-| **In-Memory Prometheus Counters** | Exposed at `GET /api/metrics` + OTLP delta push via `after()`. | Serverless cold starts reset process-local counters; Phase 18 Grafana Cloud OTLP push provides durable time-series aggregation and PromQL alerting into IMS. |
+| **In-Memory Prometheus Counters** | Exposed at `GET /api/metrics` + OTLP cumulative push via `after()` + rolling Redis telemetry. | Serverless cold starts reset process-local counters; mitigated by Grafana Cloud Mimir ingestion and AWS EventBridge + Lambda (`kridha-ims-monitor`) polling `/api/internal/health` into IMS. |
+| **Single-IP k6 Production Load Tests** | Verified up to 150 VUs (28,814 reqs, 174 req/s, `0%` `5xx`, `bom1` p95 `126–166 ms`). | `98.1%` `429` shedding from one IP protected PostgreSQL; true DB pooler/lock ceilings should be benchmarked on an isolated staging DB rather than disabling prod rate limits. |
 | **Vercel Hobby Daily Cron Limit** | `expire-orders` and `transfer-advances` secured by `CRON_SECRET`. | Mitigated 15m hold expiry via lazy `releaseExpiredHoldsForProduct()` inside checkout; external free scheduler can ping `expire-orders` every 15m if desired. |
 
 ## 5. Recommended Interview Preparation Order

@@ -78,19 +78,21 @@ sequenceDiagram
   API->>PG: FOR UPDATE verify OTP, clear deliveryOtp, COMPLETED + Payout(PENDING)
 ```
 
-### 3. Serverless Observability & Alerting Pipeline (Phase 18 Target: Grafana Cloud → IMS)
+### 3. Serverless Observability & Alerting Pipeline (Live: Grafana Cloud + AWS Lambda → IMS)
 
 ```mermaid
 flowchart LR
   Route["Next.js Route Handler<br/>withLogger()"] --> Pino["Pino JSON Logs<br/>traceId + spanId + requestId"]
   Route --> OTel["@vercel/otel<br/>src/instrumentation.ts"]
-  Route --> Metrics["Prometheus / OTLP Registry<br/>src/lib/metrics.ts"]
+  Route --> Metrics["OTLP Cumulative Metrics<br/>src/lib/metrics.ts"]
 
   Metrics -->|"GET /api/metrics"| Prom["Prometheus Scrape"]
-  Metrics -->|"Next.js after() OTLP/HTTP delta push"| Grafana["Grafana Cloud (Free Tier)<br/>Traces + Metrics + PromQL Alerts"]
+  Metrics -->|"Next.js after() OTLP/HTTP cumulative push"| Grafana["Grafana Cloud (Free Tier)<br/>Tempo Traces + Mimir Metrics"]
   OTel -->|"OTLP Traces"| Grafana
 
-  Grafana -->|"Webhook Alert (Payment / DB / Redis)"| IMS["External IMS Backend (AWS)<br/>Signed Webhook → Incident + SLA + AI Triage"]
+  EB["AWS EventBridge (Schedule)"] --> Lambda["AWS Lambda<br/>kridha-ims-monitor"]
+  Lambda -->|"GET /api/internal/health<br/>Bearer INTERNAL_HEALTH_TOKEN"| Health["Kridha Deep Health +<br/>Rolling Redis Telemetry"]
+  Lambda -->|"Open / Resolve Incidents"| IMS["External IMS Backend (AWS)<br/>db / redis / payment / api-gateway"]
 ```
 
 ### Runtime and data boundaries
@@ -114,7 +116,8 @@ flowchart LR
 | **Razorpay** | Advance orders, client Checkout modal, remaining-balance Payment Links, HMAC webhooks |
 | **Cloudinary** | Signed client-direct uploads for product photos, store photos, and user avatars |
 | **India Post Pincode API** | Server-proxied PIN code lookup (`GET /api/pincode`) for seller registration address auto-fill |
-| **Vercel Serverless + `@vercel/otel`** | Next.js 16 hosting, serverless cron triggers, and OTLP telemetry export |
+| **Vercel Serverless (`bom1` Mumbai) + `@vercel/otel`** | Next.js 16 hosting co-located with Supabase `ap-south-1`, cron triggers, and OTLP telemetry export |
+| **AWS EventBridge + Lambda (`kridha-ims-monitor`)** | Scheduled deep-health polling of `/api/internal/health` and incident routing to external IMS |
 
 ---
 
@@ -353,11 +356,11 @@ Local Redis skips eager TCP connection when `process.env.NEXT_PHASE === "phase-p
 | Status | Accepted |
 | --- | --- |
 | Context | Sentry adds paid-tier dependency overhead and does not provide Prometheus/OTLP metrics needed to trigger Grafana Cloud alerts into the external IMS project. |
-| Decision | Remove Sentry; instrument Kridha with `@vercel/otel` (`src/instrumentation.ts`), trace-correlated Pino JSON logging (`traceId`/`spanId`), Prometheus text output (`GET /api/metrics`), and non-blocking OTLP delta metric pushes in Next.js `after()`. |
+| Decision | Remove Sentry; instrument Kridha with `@vercel/otel` (`src/instrumentation.ts`), trace-correlated Pino JSON logging (`traceId`/`spanId`), Prometheus text output (`GET /api/metrics`), edge-safe UUID instance IDs (`globalThis.crypto.randomUUID()`), non-blocking OTLP cumulative metric pushes to Grafana Cloud Mimir in Next.js `after()`, and an AWS EventBridge + Lambda (`kridha-ims-monitor`) poller hitting `/api/internal/health` to open/resolve IMS incidents. |
 | Alternatives | Sentry SaaS; Vercel Pro Log Drains (paid). |
-| Rationale | 100% free tier ($0/month) end-to-end observability directly compatible with Grafana Cloud Free Tier alerting. |
-| Trade-offs | In-memory Prometheus counters reset on lambda cold starts (solved by OTLP delta push per invocation). |
-| Consequences | Production-grade telemetry ready for Phase 18 Grafana → IMS alert integration. |
+| Rationale | 100% free tier ($0/month) end-to-end observability, tracing, and automated incident detection. |
+| Trade-offs | In-memory Prometheus counters reset on lambda cold starts (mitigated by OTLP cumulative pushes + rolling Redis telemetry buckets). |
+| Consequences | Verified Grafana Mimir ingestion and live AWS EventBridge/Lambda → IMS incident alerting. |
 
 ### ADR-018: Declarative Data Fetching (TanStack Query) & Zero-`useEffect` Client Loaders
 
@@ -369,3 +372,15 @@ Local Redis skips eager TCP connection when `process.env.NEXT_PHASE === "phase-p
 | Rationale | Eliminates React StrictMode double-fetch races, stale closures, and ESLint purity errors. |
 | Trade-offs | Requires disciplined TanStack Query cache invalidation (`AUTH_QUERY_KEY`, `["cart"]`, `["orders"]`) after mutations. |
 | Consequences | Cleaner React 19 compliance and noticeably snappier client navigation.
+
+---
+
+## Verified Production Load-Testing Benchmarks (k6)
+
+All benchmarks ran against live production (`https://kridha-marketplace.vercel.app`) with middleware, Upstash Redis rate limiting, and Supabase PostgreSQL active (no layer bypasses):
+
+| Run / Configuration | Load Profile | Throughput | `5xx` / `503` | `429` Rate Limit | Latency (p95) | Key Finding |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Pre-alignment (`iad1` → `ap-south-1`)** | 8,022 reqs, 9.5 min, peak 50 VUs (single IP) | 14.05 req/s | `0.00%` (`0`) | `89.30%` | `2,859 ms` (`expected_response:true`) | Cross-ocean RTT inflated uncached DB/health latency; 121 TCP/TLS/EOF drops (~1.5%). |
+| **Post-alignment Phase A (`bom1` → `ap-south-1`)** | 582 reqs, 60s, 6 VUs (single IP) | 9.49 req/s | `0.00%` (`0`) | `65.63%` | Products `166.09 ms`, Deals `161.26 ms`, Health `159.05 ms` | Moving Vercel functions to Mumbai (`bom1`) eliminated cross-ocean overhead. |
+| **Post-alignment Phase B (`bom1` → `ap-south-1`)** | 28,814 reqs, 2m45s, 5 → 150 VUs (single IP) | 173.99 req/s | `0.00%` (`0`) | `98.10%` | Products `125.52 ms`, Deals `126.80 ms`, Health `130.72 ms` | Rate limiter shielded PostgreSQL from saturation; 440 transport/timeout drops (~1.53%) at peak burst. |

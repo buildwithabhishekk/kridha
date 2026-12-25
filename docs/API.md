@@ -108,7 +108,7 @@ Webhooks (`/api/webhooks/razorpay`) and Cron (`/api/cron/*`) bypass IP rate limi
 
 ---
 
-## 2. Endpoint Index (58 Routes)
+## 2. Endpoint Index (60 Routes)
 
 Roles: **Public**, **User** (any logged-in buyer/seller), **Buyer**, **Seller** (verified where noted), **Reviewer** (`REVIEWER` or `SUPER_ADMIN`), **SuperAdmin** (`SUPER_ADMIN`), **Webhook** (HMAC), **Cron** (`CRON_SECRET`).
 
@@ -235,14 +235,16 @@ Roles: **Public**, **User** (any logged-in buyer/seller), **Buyer**, **Seller** 
 | AD8 | `POST /admin/admins` | Create `REVIEWER` or `SUPER_ADMIN` (12+ char password) + audit log | SuperAdmin | 201 |
 | AD9 | `GET /admin/audit` | Query immutable `AdminAuditLog` filtered by `targetId` / `adminId` | SuperAdmin | 200 |
 
-### Cron & Observability (`/api/cron`, `/api/health`, `/api/metrics`)
+### Cron, Observability & Internal Monitoring (`/api/cron`, `/api/health`, `/api/metrics`, `/api/internal/*`)
 
 | ID | Method + Path | Purpose | Who | Success |
 | --- | --- | --- | --- | --- |
 | CR1 | `GET /cron/expire-orders` | Expire 15m unpaid `PENDING` holds + mark missed pickup no-shows with reliability penalty | Cron (`CRON_SECRET`) | 200 |
 | CR2 | `GET /cron/transfer-advances` | Process queued `Payout(PENDING)` entries for completed SubOrders | Cron (`CRON_SECRET`) | 200 |
 | OB1 | `GET /health` | Live PostgreSQL (`SELECT 1`) + Redis (`PING`) health probe (`200` ok/degraded, `503` down) | Public | 200 / 503 |
-| OB2 | `GET /metrics` | Prometheus text exposition of HTTP, order, payment, auth, and rate-limit metrics | Public | 200 |
+| OB2 | `GET /metrics` | Prometheus text exposition of HTTP, order, payment, auth, and rate-limit metrics | `METRICS_SECRET` (Bearer) | 200 |
+| OB3 | `GET /internal/health` | Deep health + rolling Redis telemetry probe for AWS EventBridge/Lambda IMS monitor (bypassed in `proxy.ts`) | `INTERNAL_HEALTH_TOKEN` (Bearer) | 200 / 503 |
+| OB4 | `POST` / `DELETE /internal/chaos` | TTL-bounded chaos drill controls (gated by `CHAOS_ENABLED`) | `INTERNAL_CHAOS_TOKEN` (Bearer) | 200 |
 
 ---
 
