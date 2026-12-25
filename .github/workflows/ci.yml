@@ -10,6 +10,9 @@ jobs:
     name: Typecheck, Lint & Unit Tests
     runs-on: ubuntu-latest
 
+    env:
+      DATABASE_URL: postgresql://kridha:secret@localhost:5432/kridha_test
+      DIRECT_URL: postgresql://kridha:secret@localhost:5432/kridha_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -27,6 +30,9 @@ jobs:
     name: Integration Tests (PostGIS)
     needs: quality-and-unit
     runs-on: ubuntu-latest
+    env: 
+      DATABASE_URL: postgresql://kridha:secret@localhost:5432/kridha_test
+      DIRECT_URL: postgresql://kridha:secret@localhost:5432/kridha_test
 
     services:
       postgres:
