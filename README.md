@@ -1,8 +1,14 @@
 # Kridha
 
+[![CI](https://github.com/buildwithabhishekk/kridha/actions/workflows/ci.yml/badge.svg)](https://github.com/buildwithabhishekk/kridha/actions/workflows/ci.yml)
+[![Live Demo](https://img.shields.io/badge/Live-kridha--marketplace.vercel.app-000000?logo=vercel&logoColor=white)](https://kridha-marketplace.vercel.app)
+[![Next.js](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&logoColor=white)](https://nextjs.org/)
+[![Node.js](https://img.shields.io/badge/Node.js-22%2B-339933?logo=nodedotjs&logoColor=white)](https://nodejs.org/)
+[![Prisma](https://img.shields.io/badge/Prisma-7-2D3748?logo=prisma&logoColor=white)](https://www.prisma.io/)
+
 Kridha is a hyperlocal B2B + B2C wholesale self-pickup marketplace built for Indian kirana store owners, local mills, and bulk buyers. It connects nearby verified suppliers with buyers through PostGIS radius discovery, tiered bulk pricing, two-phase Razorpay payments, and 4-digit OTP store handoffs—removing delivery overhead while protecting both sides from no-shows and quality disputes.
 
-> **Project status:** Full-stack MVP (Phases 1–17) implemented and verified locally (`tsc`, `lint`, `npm test` — 81/81 unit, integration, and security tests passing — and `npm run build`). Next milestone: Vercel serverless deployment + Grafana Cloud OTLP alerting into the external Incident Management System (IMS).
+> **Project status:** Live in production at [kridha-marketplace.vercel.app](https://kridha-marketplace.vercel.app) (Vercel Mumbai `bom1` co-located with Supabase `ap-south-1`). Phases 1–19 complete with a green GitHub Actions CI/CD pipeline (`tsc`, `lint`, 81/81 unit/integration/security tests, PostGIS migration + build verification), production k6 load-test benchmarks, Grafana Cloud OTLP observability, and live AWS EventBridge + Lambda → Incident Management System (IMS) monitoring.
 
 ## The problem
 
@@ -14,11 +20,11 @@ Kridha solves this with a transparent self-pickup workflow: buyers discover veri
 
 - **Hyperlocal PostGIS discovery:** GiST-indexed `ST_DWithin` radius search (1–50 km) with `pg_trgm` fuzzy bilingual search, multi-category URL filters, bulk price tiers, and live percentage deal badges.
 - **Two-phase self-pickup checkout:** Multi-seller cart automatically splits into per-seller `SubOrder`s with a ₹1,000 per-seller minimum, 2% clamped platform fee (₹10–₹500, included in total), and 5% clamped advance (₹100–₹500 per seller).
-- **Deadlock-free inventory reservation:** Sorted `SELECT ... FOR UPDATE` row locks prevent overselling and checkout deadlocks; unpaid `PENDING` reservations auto-release after 15 minutes via lazy expiry and scheduled cron.
+- **Deadlock-free inventory reservation:** Sorted `SELECT ... FOR UPDATE` row locks prevent overselling and checkout deadlocks; unpaid `PENDING` reservations auto-release after 15 minutes via lazy expiry and a scheduled GitHub Actions cron (`*/15 * * * *`).
 - **Server-verified Razorpay settlement:** Client Checkout HMAC-SHA256 verification (`POST /api/payments/verify`) paired with atomic `WebhookLog` `P2002` idempotent webhook reconciliation and expired payment-link recovery.
 - **Dual-surface authentication & KYC encryption:** 10-digit phone + 4-digit Argon2id PIN buyer/seller auth with atomic refresh-token rotation and reuse detection, completely isolated from bcrypt-12 Admin auth (`kridha_admin` + `ADMIN_JWT_SECRET`). Seller PAN, GST, and bank details are encrypted at rest using AES-256-GCM.
 - **Role-based dashboards & public storefronts:** Bilingual (conversational Hindi & English) Buyer Account (`Buying`), Seller Hub (`Selling` — Products, Orders, Deals, Pickup Windows, Reviews, Payouts), Public Storefronts (`/sellers/[id]`), and Isolated Admin Panel (`/admin/sellers`, `/admin/audit`, `/admin/admins`).
-- **Serverless observability:** Vercel `@vercel/otel` OTLP push via Next.js `after()`, Prometheus-compatible `/api/metrics`, trace-correlated Pino JSON logs, and a live `/health` telemetry dashboard.
+- **Production observability & incident readiness:** `@vercel/otel` traces + non-blocking OTLP cumulative metric pushes to Grafana Cloud (Tempo + Mimir) via Next.js `after()`, Bearer-protected `/api/metrics`, deep health + rolling Redis telemetry (`/api/internal/health`), TTL-bounded chaos drills (`/api/internal/chaos`), and an AWS EventBridge + Lambda (`kridha-ims-monitor`) poller wired to an external IMS.
 
 ## How it works
 
@@ -40,52 +46,60 @@ Multi-seller Cart ──► POST /api/cart/checkout (sorted FOR UPDATE stock loc
 
 PostgreSQL (with PostGIS) is the single source of truth. Redis (Upstash HTTP in production, local TCP in Docker dev) provides cache-aside read acceleration and 3-layer sliding-window rate limiting with fail-open degradation so a Redis outage never blocks browsing or checkout.
 
-## What makes it different
+## Verified production load-testing benchmarks (k6)
 
-- **Inspect before full settlement:** Only a capped booking advance (₹100–₹500 per seller) is paid online; buyers retain full quality leverage at pickup.
-- **Database-enforced financial invariants:** Overselling, duplicate webhook processing, double cancellations, and OTP replay are prevented at the PostgreSQL lock/constraint boundary rather than application-only checks.
-- **Isolated admin governance:** Separate credentials, secret (`ADMIN_JWT_SECRET`), cookie (`kridha_admin`), RBAC (`REVIEWER` vs `SUPER_ADMIN`), and immutable `AdminAuditLog`.
-- **Built for Vercel serverless:** Transaction-pooled `pg.Pool` (`max: 3` per lambda), zero long-lived background threads, lazy 15-minute reservation expiry, and non-blocking OTLP telemetry in `after()`.
-- **First-class Indian localization:** IST (`Asia/Kolkata`) pickup window and refund-tier calculations, India Post PIN code auto-fill, INR formatting, and everyday bilingual Hindi/English UX.
+All benchmarks ran against live production (`https://kridha-marketplace.vercel.app`) with `proxy.ts`, Upstash Redis rate limiting, and Supabase PostgreSQL active (no security layers bypassed):
+
+| Run / Configuration | Load Profile | Throughput | `5xx` / `503` | `429` Rate Limit | Latency (p95) | Key Finding |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Pre-alignment (`iad1` → `ap-south-1`)** | 8,022 reqs, 9.5 min, peak 50 VUs (single IP) | 14.05 req/s | `0.00%` (`0`) | `89.30%` | `2,859 ms` (`expected_response:true`) | Cross-ocean RTT inflated uncached DB/health latency; 121 TCP/TLS/EOF drops (~1.5%). |
+| **Post-alignment Phase A (`bom1` → `ap-south-1`)** | 582 reqs, 60s, 6 VUs (single IP) | 9.49 req/s | `0.00%` (`0`) | `65.63%` | Products `166.09 ms`, Deals `161.26 ms`, Health `159.05 ms` | Moving Vercel functions to Mumbai (`bom1`) eliminated cross-ocean overhead. |
+| **Post-alignment Phase B (`bom1` → `ap-south-1`)** | 28,814 reqs, 2m45s, 5 → 150 VUs (single IP) | 173.99 req/s | `0.00%` (`0`) | `98.10%` | Products `125.52 ms`, Deals `126.80 ms`, Health `130.72 ms` | Rate limiter shielded PostgreSQL from saturation; 440 transport/timeout drops (~1.53%) at peak burst. |
 
 ## Core concepts and architecture
 
 | Concept | How Kridha uses it |
-|---|---|
-| Full-stack modular monolith | Next.js 16 App Router hosts both SSR/RSC storefront pages and 58 typed REST route handlers organized into `route → service → repo`. |
+| --- | --- |
+| Full-stack modular monolith | Next.js 16 App Router hosts both SSR/RSC storefront pages and 60 typed REST route handlers organized into `route → service → repo`. |
 | Two-phase order state machine | Explicit `OrderStatus` transition table (`PENDING → CONFIRMED → AWAITING_PAYMENT → READY_FOR_OTP_VERIFICATION → COMPLETED`, plus `CANCELLED` and `DISPUTED`) enforced under `FOR UPDATE`. |
 | Sorted row locking | Checkout acquires `Product` row locks in deterministic ascending `id` order to eliminate AB-BA deadlocks across multi-item carts. |
 | Atomic payment reconciliation | Both Checkout verification and Razorpay webhooks enforce constant-time HMAC-SHA256 checks and PostgreSQL `@unique` (`P2002`) deduplication. |
 | Field-level encryption at rest | AES-256-GCM (`enc:v1:<iv>:<tag>:<ciphertext>`) encrypts seller PAN, GST, and bank account numbers before Prisma writes. |
 | Fail-open caching & rate limiting | Upstash Redis caches hot geo-feeds and enforces 3-layer rate limits (per-IP, per-account login stuffing, global auth DDoS) while failing open if Redis is unreachable. |
+| Serverless observability & IMS | `@vercel/otel` + OTLP cumulative pushes to Grafana Cloud Mimir/Tempo + AWS EventBridge/Lambda polling `/api/internal/health` to open/resolve IMS incidents. |
 
 ## Technology
 
-- **Framework & UI:** Next.js 16.1.6 (App Router, Turbopack), React 19, TypeScript 5, Tailwind CSS, Radix UI, Lucide Icons, TanStack Query v5, React Hook Form, Zustand, `next-intl`
-- **Database & Spatial Search:** PostgreSQL 16 + PostGIS + `pg_trgm`, Prisma 7.8 (`@prisma/adapter-pg`, `pg`)
+- **Framework & UI:** Next.js 16 (App Router, Turbopack), React 19, TypeScript 5, Tailwind CSS, Radix UI, Lucide Icons, TanStack Query v5, React Hook Form, Zustand, `next-intl`
+- **Database & Spatial Search:** PostgreSQL 16 + PostGIS + `pg_trgm`, Prisma 7.8 (`@prisma/adapter-pg`, `pg.Pool` capped at `max: 3` per Vercel lambda)
 - **Caching & Rate Limiting:** Upstash Redis (HTTP serverless) / Local Redis 7 (Docker dev), `@upstash/ratelimit`
 - **Payments & Media:** Razorpay (Orders, Checkout, Payment Links, Webhooks), Cloudinary (signed direct uploads)
 - **Security & Auth:** Argon2id (user PINs), bcrypt-12 (admin passwords), HS256 JWT (`jsonwebtoken`), AES-256-GCM (`node:crypto`)
-- **Validation & Observability:** Zod v4, Pino JSON logger, `@vercel/otel`, OpenTelemetry OTLP/HTTP, Prometheus `/api/metrics`
-- **Testing & Local Infra:** Jest (unit, Supertest integration, RBAC security suites), k6 load scripts, Docker Compose
+- **Validation & Observability:** Zod v4, Pino JSON logger, `@vercel/otel`, Grafana Cloud (Tempo + Mimir), Prometheus `/api/metrics`, AWS EventBridge + Lambda (`kridha-ims-monitor`)
+- **CI/CD & Testing:** GitHub Actions (Node 22, typecheck, lint, unit tests, PostGIS migration/seed/build + 15-min `expire-orders` cron), Jest (unit, Supertest integration, RBAC security), k6 load scripts, Docker Compose
 
 ## Run locally
 
 ### Prerequisites
 
-- Node.js 20+ (22 LTS recommended)
+- **Node.js 22+** (LTS)
 - Docker and Docker Compose (for local PostgreSQL+PostGIS and Redis)
 
 ### Setup
 
 ```bash
-git clone https://github.com/buildwithabhishekk/kridha.git
+git clone [https://github.com/buildwithabhishekk/kridha.git](https://github.com/buildwithabhishekk/kridha.git)
 cd kridha
 npm ci
 cp .env.example .env
 ```
 
-Configure required environment variables in `.env` (`DATABASE_URL`, `DIRECT_URL`, `JWT_SECRET`, `ADMIN_JWT_SECRET`, `FIELD_ENCRYPTION_KEY`, `CRON_SECRET`, Razorpay Test Mode keys, Cloudinary keys). Ensure `LOAD_TEST_MODE` is unset for real Razorpay Test Mode checkout.
+Configure required environment variables in `.env`:
+
+- **Database & Auth:** `DATABASE_URL`, `DIRECT_URL`, `JWT_SECRET`, `ADMIN_JWT_SECRET`, `FIELD_ENCRYPTION_KEY`, `CRON_SECRET`
+- **Payments & Media:** `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `NEXT_PUBLIC_RAZORPAY_KEY_ID`, Cloudinary keys
+- **Observability & Internal Monitoring (production/optional):** `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_HEADERS`, `METRICS_SECRET`, `INTERNAL_HEALTH_TOKEN`, `INTERNAL_CHAOS_TOKEN`, `CHAOS_ENABLED`
+- Ensure `LOAD_TEST_MODE` is unset for real Razorpay Test Mode checkout.
 
 Start local PostGIS PostgreSQL and Redis, apply migrations, and seed deterministic Gorakhpur data:
 
@@ -111,6 +125,12 @@ Seeded local accounts (PIN `1234`):
 - **Buyer:** `9876540099` (plus race-test buyers `9876540010`, `9876540011`)
 - **Verified Sellers:** `9876540001`, `9876540002`
 
+## Deployment & CI/CD
+
+- **Hosting:** Deployed on Vercel Serverless in Mumbai (`bom1`) co-located with Supabase PostgreSQL/PostGIS (`ap-south-1`) and Upstash Redis.
+- **CI Pipeline (`.github/workflows/ci.yml`):** Runs on every push/PR to `main`/`master` using Node 22—executes `npm ci`, `npx tsc --noEmit`, `npm run lint`, `npm run test:unit`, and an integration job against `postgis/postgis:16-3.4` (`prisma migrate deploy`, `prisma db seed`, and `npm run build`).
+- **Scheduled Expiry Cron (`.github/workflows/expire-orders.yml`):** Supplements Vercel Hobby's daily cron limit by calling `GET /api/cron/expire-orders` every 15 minutes using GitHub repository secrets `APP_URL` and `CRON_SECRET`.
+
 ## Development checks
 
 ```bash
@@ -125,11 +145,10 @@ npm run build
 npm test
 ```
 
-Load testing scripts (`k6`) live in `_tests_/load/` covering latency percentiles, throughput, inventory race conditions, webhook idempotency, and concurrent checkouts.
+Load testing scripts (`k6`) live in `_tests_/load/` and `loadtest/k6/` covering latency percentiles, throughput, inventory race conditions, webhook idempotency, and production edge stress tests.
 
 ## Future scope
 
-- **Phase 18 — Grafana Cloud + OpenTelemetry Alerting → IMS:** Push OTLP traces and Payment/Database/Redis error/latency delta metrics from Kridha (Vercel) to Grafana Cloud Free Tier, firing PromQL alert webhooks into the external Incident Management System (IMS) AWS backend.
 - **Automated Razorpay Route / Payouts:** Replace test-mode payout ledger settlement with live RazorpayX fund transfers.
 - **Dispute Resolution Workflow:** Dedicated Admin dispute adjudication UI for `DISPUTED` sub-orders.
 - **WhatsApp / SMS OTP Notifications:** External transactional messaging alongside in-app notifications.
@@ -141,3 +160,10 @@ Load testing scripts (`k6`) live in `_tests_/load/` covering latency percentiles
 - [API reference (`docs/API.md`)](./docs/API.md)
 - [Domain model (`docs/DOMAIN_MODEL.md`)](./docs/DOMAIN_MODEL.md)
 - [CTO / Engineering interview bank (`docs/INTERVIEW.md`)](./docs/INTERVIEW.md)
+
+## Connect with me
+
+[![Portfolio](https://img.shields.io/badge/Portfolio-buildwithabhishekk.vercel.app-000000?style=for-the-badge&logo=vercel&logoColor=white)](https://buildwithabhishekk.vercel.app/)
+[![GitHub](https://img.shields.io/badge/GitHub-buildwithabhishekk-181717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/buildwithabhishekk)
+[![LinkedIn](https://img.shields.io/badge/LinkedIn-Abhishek_Kumar-0A66C2?style=for-the-badge&logo=linkedin&logoColor=white)](https://www.linkedin.com/in/abhishekkumar878/)
+[![Email](https://img.shields.io/badge/Email-buildwithabhishek.k%40gmail.com-EA4335?style=for-the-badge&logo=gmail&logoColor=white)](mailto:buildwithabhishek.k@gmail.com)
